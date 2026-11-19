@@ -163,7 +163,7 @@ class NormalizeTextMiddleware:
                 yield result
 
     async def _normalize_text(self, normalizer: TextNormalizer, sentences: AsyncIterator[str]):
-        queue = asyncio.Queue(maxsize=3)
+        queue = asyncio.Queue(maxsize=self._max_concurrent_sentences)
         active_tasks = set()
 
         producer_task = asyncio.create_task(
