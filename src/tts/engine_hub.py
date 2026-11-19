@@ -66,12 +66,10 @@ class TtsEngineHub:
         next_audio: AsyncIterator[TtsResult],
     ) -> AsyncIterator[TtsResult]:
         """Pass a middleware's audio through, closing both streams when the client stops."""
-        try:
+        async with contextlib.aclosing(next_audio):
             async with contextlib.aclosing(middleware_audio) as audio:
                 async for result in audio:
                     yield result
-        finally:
-            await next_audio.aclose()
 
     async def _terminal(self, context: SynthesisContext) -> AsyncIterator[TtsResult]:
         """Validate the request and synthesize, after every middleware's pre-processing."""
@@ -91,8 +89,11 @@ class TtsEngineHub:
             model_id=model_info.id,
         )
 
-        async for chunk in self._synthesize_pcm_chunks(context, engine_context):
-            yield chunk
+        async with contextlib.aclosing(
+            self._synthesize_pcm_chunks(context, engine_context)
+        ) as chunks:
+            async for chunk in chunks:
+                yield chunk
 
     @staticmethod
     def _validate_language(context: SynthesisContext) -> None:

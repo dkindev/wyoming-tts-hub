@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator, Callable, Iterator
 
 from loguru import logger
@@ -77,15 +78,19 @@ class SplitSentencesMiddleware:
         sentences = ctx.sentences
 
         async def make_aiter() -> AsyncIterator[str]:
-            async for sentence in sentences:
-                for splitted_sentence in text_sentencizer.text_to_sentences(
-                    sentence, self._max_sentence_chars
-                ):
-                    yield splitted_sentence
+            async with contextlib.aclosing(sentences) as stream:
+                async for sentence in stream:
+                    for splitted_sentence in text_sentencizer.text_to_sentences(
+                        sentence, self._max_sentence_chars
+                    ):
+                        yield splitted_sentence
 
-        ctx.sentences = make_aiter()
-        async for result in next_call():
-            yield result
+        splitted_stream = make_aiter()
+        ctx.sentences = splitted_stream
+
+        async with contextlib.aclosing(splitted_stream):
+            async for result in next_call():
+                yield result
 
 
 class FramingMiddleware:
@@ -150,9 +155,12 @@ class NormalizeTextMiddleware:
             text_normalizer=text_normalizer.__class__.__name__,
         )
 
-        ctx.sentences = self._normalize_text(text_normalizer, ctx.sentences)
-        async for result in next_call():
-            yield result
+        normalized_sentences = self._normalize_text(text_normalizer, ctx.sentences)
+        ctx.sentences = normalized_sentences
+
+        async with contextlib.aclosing(normalized_sentences):
+            async for result in next_call():
+                yield result
 
     async def _normalize_text(self, normalizer: TextNormalizer, sentences: AsyncIterator[str]):
         queue = asyncio.Queue(maxsize=3)
@@ -204,19 +212,22 @@ class NormalizeTextMiddleware:
         loop = asyncio.get_running_loop()
 
         try:
-            async for sentence in sentences:
-                future = loop.create_future()
+            async with contextlib.aclosing(sentences) as sentences_stream:
+                async for sentence in sentences_stream:
+                    future = loop.create_future()
 
-                await queue.put(future)
+                    await queue.put(future)
 
-                logger.debug("Sentence queued for normalizing. Text: {sentence}", sentence=sentence)
+                    logger.debug(
+                        "Sentence queued for normalizing. Text: {sentence}", sentence=sentence
+                    )
 
-                task = asyncio.create_task(
-                    self._process_sentence(sentence, normalizer, semaphore, future)
-                )
+                    task = asyncio.create_task(
+                        self._process_sentence(sentence, normalizer, semaphore, future)
+                    )
 
-                active_tasks.add(task)
-                task.add_done_callback(active_tasks.discard)
+                    active_tasks.add(task)
+                    task.add_done_callback(active_tasks.discard)
         finally:
             if not asyncio.current_task().cancelled():
                 try:
