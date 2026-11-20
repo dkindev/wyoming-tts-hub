@@ -90,6 +90,44 @@ def warn_unreachable_prompts(settings: NormalizationSettings, data_storage: Yaml
         )
 
 
+def validate_prompt_references(settings: Settings, data_storage: YamlDataStorage) -> None:
+    """Refuse a reference to a prompt id the `prompts` registry does not declare.
+
+    Both homes of a reference are checked in one pass — the server-wide
+    normalization settings in config.yml and a Voice's normalization in data.yml —
+    so one error names every offender rather than failing at the first: an operator
+    fixing a typo should see all of them at once.
+
+    This is not the same as a request that resolves no prompt at all. There, no
+    reference was made — nothing was configured for that Language — and that stays
+    a quiet "normalization off" rather than an error.
+    """
+    registry = settings.prompts
+    offenders: list[str] = []
+
+    def check(prompt_id: str | None, reference: str) -> None:
+        if prompt_id is not None and prompt_id not in registry:
+            offenders.append(f"{reference} references '{prompt_id}'")
+
+    for text_format, format_settings in (
+        ("text", settings.normalization.text),
+        ("ssml", settings.normalization.ssml),
+    ):
+        for language, prompt_id in (format_settings.prompts or {}).items():
+            check(prompt_id, f"normalization.{text_format}.prompts.{language}")
+
+    for voice_normalization in data_storage.get_voice_normalizations():
+        check(
+            voice_normalization.prompt_id,
+            f"voice '{voice_normalization.voice_id}' "
+            f"normalization.{voice_normalization.language}."
+            f"{voice_normalization.text_format.value}.prompt_id",
+        )
+
+    if offenders:
+        raise ValueError("Undeclared prompt id(s): " + "; ".join(sorted(offenders)))
+
+
 async def main():
     settings = get_settings()
     logger.debug(settings)
@@ -105,6 +143,7 @@ async def main():
         warmup_models=settings.warmup_models,
         warmup_voices=settings.warmup_voices,
     )
+    validate_prompt_references(settings, data_storage)
     warn_unreachable_prompts(settings.normalization, data_storage)
     engine_manager = TtsEngineManager(
         backendType=settings.backend_type,
@@ -131,6 +170,7 @@ async def main():
                 openai_client=normalization_client,
                 settings=settings.normalization,
                 storage=data_storage,
+                prompts=settings.prompts,
             ),
         ).invoke,
     ]

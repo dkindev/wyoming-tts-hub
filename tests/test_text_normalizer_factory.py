@@ -1,3 +1,4 @@
+import inspect
 import unittest.mock
 from pathlib import Path
 
@@ -5,12 +6,12 @@ import pytest
 import yaml
 
 from src.config import (
-    NormalizationPrompt,
     NormalizationSettings,
+    PromptConfig,
     TextFormatNormalizationSettings,
 )
 from src.tts.data_storage import YamlDataStorage
-from src.tts.models import NormalizationType, Prompt, TextFormat, VoiceNormalization
+from src.tts.models import NormalizationType, TextFormat, VoiceNormalization
 from src.tts.preprocessing import (
     OpenAiTextNormalizer,
     PlainTextNormalizer,
@@ -29,8 +30,18 @@ def shipped_config() -> dict:
     return yaml.safe_load((REPO_ROOT / "config.yml").read_text())
 
 
+EMPTY_REGISTRY: dict[str, PromptConfig] = {}
+"""The registry for cases where no prompt is expected to resolve."""
+
+
 class TestTextNormalizerFactory:
     """Tests for TextNormalizerFactory.create behavior."""
+
+    def test_the_prompt_registry_is_not_optional(self):
+        """A caller cannot omit the registry and silently resolve every id to nothing."""
+        parameter = inspect.signature(TextNormalizerFactory).parameters["prompts"]
+
+        assert parameter.default is inspect.Parameter.empty
 
     def test_text_simple_returns_plain_text_normalizer(self, mock_openai_client, mock_storage):
         settings = NormalizationSettings(
@@ -40,6 +51,7 @@ class TestTextNormalizerFactory:
             openai_client=mock_openai_client,
             settings=settings,
             storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
@@ -50,7 +62,10 @@ class TestTextNormalizerFactory:
             ssml=TextFormatNormalizationSettings(enabled=True),
         )
         factory = TextNormalizerFactory(
-            openai_client=mock_openai_client, settings=settings, storage=mock_storage
+            openai_client=mock_openai_client,
+            settings=settings,
+            storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
         result = factory.create(voice=voice, text_format=TextFormat.SSML, language="ru")
@@ -66,17 +81,18 @@ class TestTextNormalizerFactory:
             prompt_id="prompt1",
         )
         mock_storage.get_voice_normalization.return_value = vn
-        prompt = Prompt(id="prompt1", text="normalize", model="gpt-4o-mini")
-        mock_storage.get_prompt.return_value = prompt
 
         factory = TextNormalizerFactory(
             openai_client=mock_openai_client,
             settings=NormalizationSettings(),
             storage=mock_storage,
+            prompts={"prompt1": PromptConfig(text="normalize", model="gpt-4o-mini")},
         )
         voice = make_voice(voice_id="v1", name="Test")
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
         assert isinstance(result, OpenAiTextNormalizer)
+        assert result._model == "gpt-4o-mini"
+        assert result._promt == "normalize"
 
     def test_text_llm_no_prompt_returns_none(self, mock_openai_client, mock_storage):
         vn = VoiceNormalization(
@@ -88,13 +104,15 @@ class TestTextNormalizerFactory:
             prompt_id="missing",
         )
         mock_storage.get_voice_normalization.return_value = vn
-        mock_storage.get_prompt.return_value = None
 
         settings = NormalizationSettings(
             text=TextFormatNormalizationSettings(prompts={}),
         )
         factory = TextNormalizerFactory(
-            openai_client=mock_openai_client, settings=settings, storage=mock_storage
+            openai_client=mock_openai_client,
+            settings=settings,
+            storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
@@ -115,6 +133,7 @@ class TestTextNormalizerFactory:
             openai_client=None,
             settings=default_normalization_settings,
             storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
@@ -127,6 +146,7 @@ class TestTextNormalizerFactory:
             openai_client=mock_openai_client,
             settings=default_normalization_settings,
             storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         with pytest.raises(TypeError):
             factory.create(voice=None, text_format=TextFormat.TEXT, language="ru")
@@ -138,6 +158,7 @@ class TestTextNormalizerFactory:
             openai_client=mock_openai_client,
             settings=default_normalization_settings,
             storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
         with pytest.raises(TypeError):
@@ -148,7 +169,10 @@ class TestTextNormalizerFactory:
             text=TextFormatNormalizationSettings(enabled=False),
         )
         factory = TextNormalizerFactory(
-            openai_client=mock_openai_client, settings=settings, storage=mock_storage
+            openai_client=mock_openai_client,
+            settings=settings,
+            storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
@@ -159,7 +183,10 @@ class TestTextNormalizerFactory:
             ssml=TextFormatNormalizationSettings(enabled=False),
         )
         factory = TextNormalizerFactory(
-            openai_client=mock_openai_client, settings=settings, storage=mock_storage
+            openai_client=mock_openai_client,
+            settings=settings,
+            storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
         result = factory.create(voice=voice, text_format=TextFormat.SSML, language="ru")
@@ -174,7 +201,10 @@ class TestTextNormalizerFactory:
             ),
         )
         factory = TextNormalizerFactory(
-            openai_client=mock_openai_client, settings=settings, storage=mock_storage
+            openai_client=mock_openai_client,
+            settings=settings,
+            storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
@@ -185,7 +215,10 @@ class TestTextNormalizerFactory:
             text=TextFormatNormalizationSettings(enabled=True),
         )
         factory = TextNormalizerFactory(
-            openai_client=mock_openai_client, settings=settings, storage=mock_storage
+            openai_client=mock_openai_client,
+            settings=settings,
+            storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="en")
@@ -211,6 +244,7 @@ class TestTextNormalizerFactoryVoiceNormalization:
             openai_client=mock_openai_client,
             settings=default_normalization_settings,
             storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
@@ -232,6 +266,7 @@ class TestTextNormalizerFactoryVoiceNormalization:
             openai_client=mock_openai_client,
             settings=default_normalization_settings,
             storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
@@ -253,6 +288,7 @@ class TestTextNormalizerFactoryVoiceNormalization:
             openai_client=mock_openai_client,
             settings=default_normalization_settings,
             storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
         result = factory.create(voice=voice, text_format=TextFormat.SSML, language="ru")
@@ -271,12 +307,11 @@ class TestTextNormalizerFactoryVoiceNormalization:
             prompt_id="prompt1",
         )
         mock_storage.get_voice_normalization.return_value = vn
-        prompt = Prompt(id="prompt1", text="normalize", model="gpt-4o-mini")
-        mock_storage.get_prompt.return_value = prompt
         factory = TextNormalizerFactory(
             openai_client=mock_openai_client,
             settings=default_normalization_settings,
             storage=mock_storage,
+            prompts={"prompt1": PromptConfig(text="normalize", model="gpt-4o-mini")},
         )
         voice = make_voice(voice_id="v1", name="Test")
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
@@ -290,6 +325,7 @@ class TestTextNormalizerFactoryVoiceNormalization:
             openai_client=mock_openai_client,
             settings=settings,
             storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
@@ -304,6 +340,7 @@ class TestTextNormalizerFactoryVoiceNormalization:
             openai_client=mock_openai_client,
             settings=default_normalization_settings,
             storage=mock_storage,
+            prompts=EMPTY_REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
         factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
@@ -312,8 +349,17 @@ class TestTextNormalizerFactoryVoiceNormalization:
         )
 
 
-def llm_settings(prompts: dict[str, NormalizationPrompt]) -> NormalizationSettings:
-    """Server-wide settings that normalize text through an LLM, with these prompts."""
+# Registry entries the tests resolve prompt ids against. The ids are deliberately
+# not the Language codes, so a test cannot pass by matching a Language key to a
+# registry key.
+REGISTRY = {
+    "ru_prompt": PromptConfig(text="спрячь цифры", model="ru-model"),
+    "en_prompt": PromptConfig(text="spell out digits", model="en-model"),
+}
+
+
+def llm_settings(prompts: dict[str, str]) -> NormalizationSettings:
+    """Server-wide settings that normalize text through an LLM, referencing these prompt ids."""
     return NormalizationSettings(
         text=TextFormatNormalizationSettings(
             enabled=True,
@@ -323,17 +369,21 @@ def llm_settings(prompts: dict[str, NormalizationPrompt]) -> NormalizationSettin
     )
 
 
+def llm_factory(openai_client, storage, language_prompts):
+    """A factory over REGISTRY, prompting by Language through these id references."""
+    return TextNormalizerFactory(
+        openai_client=openai_client,
+        settings=llm_settings(language_prompts),
+        storage=storage,
+        prompts=REGISTRY,
+    )
+
+
 class TestServerWidePromptByLanguage:
     """A server-wide prompt is selected by the Language a Model Info declares."""
 
     def test_prompt_keyed_by_the_language_is_selected(self, mock_openai_client, mock_storage):
-        factory = TextNormalizerFactory(
-            openai_client=mock_openai_client,
-            settings=llm_settings(
-                {"ru": NormalizationPrompt(text="спрячь цифры", model="ru-model")}
-            ),
-            storage=mock_storage,
-        )
+        factory = llm_factory(mock_openai_client, mock_storage, {"ru": "ru_prompt"})
         voice = make_voice(voice_id="v1", name="Test")
 
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
@@ -348,13 +398,7 @@ class TestServerWidePromptByLanguage:
         Before, this was how the shipped Russian prompt was written, so the operator
         configured a prompt and got no LLM normalization and no error either.
         """
-        factory = TextNormalizerFactory(
-            openai_client=mock_openai_client,
-            settings=llm_settings(
-                {"ru_RU": NormalizationPrompt(text="спрячь цифры", model="ru-model")}
-            ),
-            storage=mock_storage,
-        )
+        factory = llm_factory(mock_openai_client, mock_storage, {"ru_RU": "ru_prompt"})
         voice = make_voice(voice_id="v1", name="Test")
 
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
@@ -369,10 +413,11 @@ class TestServerWidePromptByLanguage:
             settings=NormalizationSettings(
                 text=TextFormatNormalizationSettings(
                     enabled=True,
-                    prompts={"en": NormalizationPrompt(text="normalize", model="en-model")},
+                    prompts={"en": "en_prompt"},
                 ),
             ),
             storage=mock_storage,
+            prompts=REGISTRY,
         )
         voice = make_voice(voice_id="v1", name="Test")
 
@@ -381,15 +426,10 @@ class TestServerWidePromptByLanguage:
         assert isinstance(result, PlainTextNormalizer)
 
     def test_each_language_normalizes_with_its_own_prompt(self, mock_openai_client, mock_storage):
-        factory = TextNormalizerFactory(
-            openai_client=mock_openai_client,
-            settings=llm_settings(
-                {
-                    "ru": NormalizationPrompt(text="спрячь цифры", model="ru-model"),
-                    "en": NormalizationPrompt(text="spell out digits", model="en-model"),
-                }
-            ),
-            storage=mock_storage,
+        factory = llm_factory(
+            mock_openai_client,
+            mock_storage,
+            {"ru": "ru_prompt", "en": "en_prompt"},
         )
         voice = make_voice(voice_id="v1", name="Test")
 
@@ -407,11 +447,7 @@ class TestServerWidePromptByLanguage:
         The request proceeds with its text as written, which is what the middleware
         does with no normalizer at all.
         """
-        factory = TextNormalizerFactory(
-            openai_client=mock_openai_client,
-            settings=llm_settings({"en": NormalizationPrompt(text="normalize", model="en-model")}),
-            storage=mock_storage,
-        )
+        factory = llm_factory(mock_openai_client, mock_storage, {"en": "en_prompt"})
         voice = make_voice(voice_id="v1", name="Test")
 
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
@@ -431,20 +467,37 @@ class TestServerWidePromptByLanguage:
             enabled=True,
             prompt_id=None,
         )
-        factory = TextNormalizerFactory(
-            openai_client=mock_openai_client,
-            settings=llm_settings(
-                {"ru": NormalizationPrompt(text="спрячь цифры", model="ru-model")}
-            ),
-            storage=storage,
-        )
+        factory = llm_factory(mock_openai_client, storage, {"ru": "ru_prompt"})
         voice = make_voice(voice_id="v1", name="Test")
 
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
 
         assert isinstance(result, OpenAiTextNormalizer)
         assert result._model == "ru-model"
-        storage.get_prompt.assert_not_called()
+
+    def test_the_voice_prompt_takes_precedence_over_the_language_prompt(
+        self, mock_openai_client, mock_storage
+    ):
+        """A Voice naming its own prompt normalizes with it, not with the Language's one.
+
+        Both are in the same registry, so precedence is the only thing that decides
+        which of the two a normalizer is built from.
+        """
+        mock_storage.get_voice_normalization.return_value = VoiceNormalization(
+            voice_id="v1",
+            text_format=TextFormat.TEXT,
+            language="ru",
+            type=NormalizationType.OPENAI,
+            enabled=True,
+            prompt_id="en_prompt",
+        )
+        factory = llm_factory(mock_openai_client, mock_storage, {"ru": "ru_prompt"})
+        voice = make_voice(voice_id="v1", name="Test")
+
+        result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
+
+        assert isinstance(result, OpenAiTextNormalizer)
+        assert result._model == "en-model"
 
     def test_the_shipped_russian_prompt_is_reachable(self, mock_openai_client, mock_storage):
         """The prompt the project ships is found for the Language its Model Info declares.
@@ -452,7 +505,8 @@ class TestServerWidePromptByLanguage:
         The shipped type is `simple`, so LLM normalization is opt-in; this says that
         opting in finds the prompt rather than silently finding nothing.
         """
-        text_settings = dict(shipped_config()["normalization"]["text"])
+        shipped = shipped_config()
+        text_settings = dict(shipped["normalization"]["text"])
         text_settings["type"] = "openai"
         factory = TextNormalizerFactory(
             openai_client=mock_openai_client,
@@ -460,6 +514,10 @@ class TestServerWidePromptByLanguage:
                 text=TextFormatNormalizationSettings(**text_settings),
             ),
             storage=mock_storage,
+            prompts={
+                prompt_id: PromptConfig(**prompt)
+                for prompt_id, prompt in shipped["prompts"].items()
+            },
         )
         voice = make_voice(voice_id="v1", name="Test")
 
@@ -475,9 +533,7 @@ class TestUnreachableNormalizationPrompts:
     def test_a_prompt_for_a_served_language_is_not_reported(self):
         storage = FakeDataStorage(models=[make_model_info(languages=["ru"])])
         settings = NormalizationSettings(
-            text=TextFormatNormalizationSettings(
-                prompts={"ru": NormalizationPrompt(text="t", model="m")}
-            )
+            text=TextFormatNormalizationSettings(prompts={"ru": "ru_text"})
         )
 
         assert unreachable_normalization_prompts(settings, storage) == {}
@@ -485,19 +541,16 @@ class TestUnreachableNormalizationPrompts:
     def test_a_prompt_keyed_by_a_locale_is_reported(self):
         storage = FakeDataStorage(models=[make_model_info(languages=["ru"])])
         settings = NormalizationSettings(
-            text=TextFormatNormalizationSettings(
-                prompts={"ru_RU": NormalizationPrompt(text="t", model="m")}
-            )
+            text=TextFormatNormalizationSettings(prompts={"ru_RU": "ru_text"})
         )
 
         assert unreachable_normalization_prompts(settings, storage) == {"text": {"ru_RU"}}
 
     def test_it_is_reported_per_text_format(self):
         storage = FakeDataStorage(models=[make_model_info(languages=["ru"])])
-        prompt = NormalizationPrompt(text="t", model="m")
         settings = NormalizationSettings(
-            text=TextFormatNormalizationSettings(prompts={"ru": prompt}),
-            ssml=TextFormatNormalizationSettings(prompts={"en_US": prompt}),
+            text=TextFormatNormalizationSettings(prompts={"ru": "ru_text"}),
+            ssml=TextFormatNormalizationSettings(prompts={"en_US": "en_text"}),
         )
 
         assert unreachable_normalization_prompts(settings, storage) == {"ssml": {"en_US"}}
@@ -524,10 +577,7 @@ class TestUnreachableNormalizationPrompts:
         storage = YamlDataStorage(config_path_or_model=path, active_models=["v5_6_ru"])
         settings = NormalizationSettings(
             text=TextFormatNormalizationSettings(
-                prompts={
-                    "ru": NormalizationPrompt(text="t", model="m"),
-                    "en": NormalizationPrompt(text="t", model="m"),
-                }
+                prompts={"ru": "ru_text", "en": "en_text"},
             )
         )
 

@@ -81,10 +81,12 @@ settings, linking a **Voice** to a normalization type and optionally to a reusab
 _Avoid_: Normalization override, voice normalisation config
 
 **Prompt**:
-A reusable LLM prompt definition that specifies the instruction text and which
-LLM model to use for LLM-based **Text Normalization**. It is unrelated to a
-**Voice Prompt**, which conditions a cloning **TTS Engine** on **Reference
-Audio**.
+A reusable LLM prompt definition held in the `prompts` registry in `config.yml`,
+keyed by id, that specifies the instruction text and which LLM model to use for
+LLM-based **Text Normalization**. Server-wide normalization settings and
+**VoiceNormalizations** both reference a **Prompt** by that id; a **Voice**'s
+reference takes precedence for its request. It is unrelated to a **Voice Prompt**,
+which conditions a cloning **TTS Engine** on **Reference Audio**.
 _Avoid_: LLM instruction, Voice Prompt
 
 ### Language and text
@@ -150,7 +152,9 @@ _Avoid_: Audio pipeline, post-processing (alone)
   `warmup_voices` — has its **Voice Prompt** built when its engine warms; a
   **Voice** without **Reference Audio** has no Voice Prompt to warm
 - A **Voice** has zero or more **VoiceNormalizations**; a **Prompt** is referenced
-  by zero or more **VoiceNormalizations**
+  by zero or more **VoiceNormalizations**. Both those references and server-wide
+  normalization settings name a **Prompt** by id in the same `prompts` registry in
+  `config.yml`; a **Voice**'s reference takes precedence over a server-wide one
 - A **Model Info**'s declared **Languages** are the source of truth advertised
   for its **Voices**
 - The **TTS Engine Hub** splits text into **Sentences** so each stays within the

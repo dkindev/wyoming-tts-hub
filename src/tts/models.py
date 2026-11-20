@@ -4,13 +4,6 @@ from enum import Enum, unique
 import numpy as np
 
 
-@dataclass(frozen=True)
-class Prompt:
-    id: str
-    text: str
-    model: str
-
-
 @unique
 class TextFormat(Enum):
     TEXT = "text"
@@ -94,7 +87,6 @@ class Voice:
 class PredefinedData:
     models: list[ModelInfo]
     voices: list[Voice]
-    prompts: list[Prompt] | None = None
     voice_normalizations: list[VoiceNormalization] | None = None
 
 

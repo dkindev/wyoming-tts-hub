@@ -324,6 +324,7 @@ class BenchmarkStack:
                     openai_client=self.normalization_client,
                     settings=settings.normalization,
                     storage=self.data_storage,
+                    prompts=settings.prompts,
                 ),
             ).invoke,
             self.recorder,

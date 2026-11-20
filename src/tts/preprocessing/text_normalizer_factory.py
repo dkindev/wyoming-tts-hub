@@ -4,13 +4,12 @@ from loguru import logger
 from openai import AsyncOpenAI
 
 from src.config import (
-    NormalizationPrompt,
     NormalizationSettings,
+    PromptConfig,
     TextFormatNormalizationSettings,
 )
 from src.tts.data_storage import DataStorage
 from src.tts.models import (
-    Prompt,
     TextFormat,
     Voice,
     VoiceNormalization,
@@ -60,10 +59,12 @@ class TextNormalizerFactory:
         openai_client: AsyncOpenAI,
         settings: NormalizationSettings,
         storage: DataStorage,
+        prompts: dict[str, PromptConfig],
     ):
         self._settings = settings
         self._storage = storage
         self._openai_client = openai_client
+        self._prompts = prompts
 
         def _create_openai_normalizer(
             voice: Voice,
@@ -74,8 +75,8 @@ class TextNormalizerFactory:
             if self._openai_client is None:
                 return None
 
-            prompt: Prompt | NormalizationPrompt | None = (
-                self._storage.get_prompt(prompt_id=voice_normalization.prompt_id)
+            prompt: PromptConfig | None = (
+                self._prompts.get(voice_normalization.prompt_id)
                 if voice_normalization is not None and voice_normalization.prompt_id
                 else None
             ) or self._prompt_for_language(settings=settings, language=language)
@@ -103,18 +104,24 @@ class TextNormalizerFactory:
 
     def _prompt_for_language(
         self, settings: TextFormatNormalizationSettings, language: str
-    ) -> NormalizationPrompt | None:
-        """Return the server-wide Prompt written for a Language, if there is one.
+    ) -> PromptConfig | None:
+        """Return the registry Prompt the server-wide settings name for a Language, if any.
 
-        Prompts are keyed by the Language a Model Info declares, which is the only
-        Language a request can resolve to — so this is an exact match on that
-        Language, and nothing else finds the Prompt. A key written any other way is
-        unreachable, which `unreachable_normalization_prompts` reports at startup.
+        Resolution is two steps: the Language-level setting names a prompt id, and
+        the registry holds the Prompt that id stands for. The Language is matched
+        exactly — it is the only Language a request can resolve to, since it is the
+        one a Model Info declared — so a key written any other way is unreachable,
+        which `unreachable_normalization_prompts` reports at startup. An id the
+        registry does not hold resolves to nothing, which startup refuses instead.
         """
         if not settings.prompts:
             return None
 
-        return settings.prompts.get(language)
+        prompt_id = settings.prompts.get(language)
+        if prompt_id is None:
+            return None
+
+        return self._prompts.get(prompt_id)
 
     def create(self, voice: Voice, text_format: TextFormat, language: str) -> TextNormalizer | None:
         if voice is None:

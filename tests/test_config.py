@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import ValidationError
 from pydantic_settings import YamlConfigSettingsSource
 
 from src.config import Settings
@@ -481,7 +482,7 @@ class TestHermeticConstruction:
 
 
 class TestShippedNormalizationPrompts:
-    """The prompts the project ships are keyed the way the server looks them up."""
+    """The prompts the project ships live in one registry and are named by id."""
 
     @staticmethod
     def shipped():
@@ -492,12 +493,17 @@ class TestShippedNormalizationPrompts:
         return config, data
 
     @staticmethod
+    def prompt_ids(config, text_format) -> dict[str, str]:
+        """Every Language a server-wide prompt is written for, mapped to its prompt id."""
+        return config["normalization"][text_format].get("prompts") or {}
+
+    @staticmethod
     def prompt_keys(config) -> set[str]:
         """Every Language a server-wide prompt is keyed by, across both Text Formats."""
         return {
             language
             for text_format in ("text", "ssml")
-            for language in (config["normalization"][text_format].get("prompts") or {})
+            for language in TestShippedNormalizationPrompts.prompt_ids(config, text_format)
         }
 
     def test_the_shipped_file_prompts_something(self):
@@ -505,6 +511,39 @@ class TestShippedNormalizationPrompts:
         config, _ = self.shipped()
 
         assert self.prompt_keys(config)
+
+    def test_the_shipped_file_carries_a_prompt_registry(self):
+        """The registry is a top-level mapping keyed by prompt id, not a list.
+
+        Every entry carries the instruction text and the LLM model to normalize
+        with, because those two are what a normalizer is built from.
+        """
+        config, _ = self.shipped()
+
+        registry = config.get("prompts")
+        assert isinstance(registry, dict), "config.yml carries no top-level 'prompts' registry"
+        assert registry, "the shipped prompt registry is empty"
+        for prompt_id, prompt in registry.items():
+            assert prompt["text"], f"prompt '{prompt_id}' has no instruction text"
+            assert prompt["model"], f"prompt '{prompt_id}' names no LLM model"
+
+    def test_normalization_settings_reference_the_registry_by_id(self):
+        """A normalization setting holds a prompt id, never inline text or a model.
+
+        An inline entry is how the two prompt mechanisms stayed separate, so it is
+        refused by the schema and asserted absent in the shipped file alike.
+        """
+        config, _ = self.shipped()
+        registry = config["prompts"]
+
+        for text_format in ("text", "ssml"):
+            for language, prompt_id in self.prompt_ids(config, text_format).items():
+                assert isinstance(
+                    prompt_id, str
+                ), f"{language}/{text_format} inlines a prompt; write its id instead"
+                assert (
+                    prompt_id in registry
+                ), f"{language}/{text_format} references undeclared prompt id '{prompt_id}'"
 
     def test_every_prompt_is_keyed_by_a_declared_language(self):
         """A prompt keyed by a locale is unreachable and fails silently.
@@ -522,15 +561,67 @@ class TestShippedNormalizationPrompts:
 
         assert not unreachable, f"keyed by a Language no Model Info declares: {sorted(unreachable)}"
 
-    def test_a_prompt_names_a_language_and_a_model(self):
-        config, _ = self.shipped()
 
-        for text_format in ("text", "ssml"):
-            for language, prompt in (
-                config["normalization"][text_format].get("prompts") or {}
-            ).items():
-                assert prompt["text"], f"{language}/{text_format} has no prompt text"
-                assert prompt["model"], f"{language}/{text_format} names no LLM model"
+class TestPromptRegistry:
+    """The registry and the id references are read from the config file."""
+
+    def test_the_registry_is_read_from_the_config_file(self, monkeypatch, tmp_path):
+        cfg = write_config(
+            tmp_path,
+            "prompts:\n"
+            "  ru_text:\n"
+            "    text: 'normalize russian'\n"
+            "    model: qwen3.5:4b\n"
+            "normalization:\n"
+            "  text:\n"
+            "    prompts:\n"
+            "      ru: ru_text\n",
+        )
+        monkeypatch.setattr("sys.argv", ["prog", "--config", cfg])
+
+        settings = Settings()
+
+        assert settings.prompts["ru_text"].text == "normalize russian"
+        assert settings.prompts["ru_text"].model == "qwen3.5:4b"
+        assert settings.normalization.text.prompts == {"ru": "ru_text"}
+
+    def test_a_prompt_entry_missing_its_model_is_refused(self, monkeypatch, tmp_path):
+        """A registry entry names the LLM model to normalize with; one without it is half an entry."""
+        cfg = write_config(tmp_path, "prompts:\n  ru_text:\n    text: 'normalize'\n")
+        monkeypatch.setattr("sys.argv", ["prog", "--config", cfg])
+
+        with pytest.raises(ValidationError, match="model"):
+            Settings()
+
+    def test_inline_prompt_text_and_model_are_refused(self, monkeypatch, tmp_path):
+        """The old inline shape fails validation rather than loading as a second registry."""
+        cfg = write_config(
+            tmp_path,
+            "normalization:\n"
+            "  text:\n"
+            "    prompts:\n"
+            "      ru:\n"
+            "        text: 'normalize russian'\n"
+            "        model: qwen3.5:4b\n",
+        )
+        monkeypatch.setattr("sys.argv", ["prog", "--config", cfg])
+
+        with pytest.raises(ValidationError, match="prompts"):
+            Settings()
+
+    def test_the_registry_generates_no_cli_flag(self, monkeypatch, tmp_path):
+        """The prompt block belongs to the config file, so the CLI parser has no flag for it.
+
+        A flag generated from the schema would read `--prompts` as a string and fail
+        validation, which is how a config-file-only block turns into an operator
+        typing a flag that cannot work.
+        """
+        cfg = write_config(tmp_path, "prompts:\n  ru_text:\n    text: t\n    model: m\n")
+        monkeypatch.setattr("sys.argv", ["prog", "--config", cfg, "--prompts", "ru:ru_text"])
+
+        settings = Settings()
+
+        assert list(settings.prompts) == ["ru_text"]
 
 
 def test_env_example_carries_no_prompt_keys():

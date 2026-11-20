@@ -91,8 +91,8 @@ What a client sees when it connects:
 
 Configuration is resolved with the following priority (highest first):
 
-1. **CLI arguments** — `--uri`, `--torch_device`, `--frame_duration`, etc. The `silero`
-   and `normalization` sections are environment-only.
+1. **CLI arguments** — `--uri`, `--torch_device`, `--frame_duration`, etc. The `silero`,
+   `normalization` and `prompts` sections generate no CLI flags.
 2. **Environment variables** — `TTS_URI`, `TTS_TORCH__DEVICE`, `TTS_SILERO__SAMPLE_RATE`, etc.
 3. **config.yml** — YAML file at the project root
 4. **Defaults** — Default values in code
@@ -101,7 +101,7 @@ See `config.yml` for full configuration reference with all fields, CLI argument 
 
 ## Voice and Model Configuration
 
-Voice and model mappings are defined in `data/data.yml`. The file has two top-level sections: `models` and `prompts`.
+Voice and model mappings are defined in `data/data.yml`. The file has one top-level section: `models`.
 
 ### Models
 
@@ -296,9 +296,10 @@ Add or edit entries under `models.<model id>.voices` in `data/data.yml`. Set `sp
 
 Per-voice override of the server-wide normalization settings (defined in `config.yml`), keyed
 by language and then by text format. Override the normalization type, disable it entirely, or
-reference a custom LLM prompt.
+reference a custom LLM prompt by its id in the `prompts` registry in `config.yml`.
 
 ```yaml
+# data/data.yml
 models:
   silero_ru:
     engine_type: silero
@@ -311,9 +312,12 @@ models:
               enabled: true
               type: openai
               prompt_id: ru_text
+```
 
+```yaml
+# config.yml — the prompt `ru_text` names lives here, in the `prompts` registry
 prompts:
-  - id: ru_text
+  ru_text:
     text: "Normalize Russian text for TTS..."
     model: qwen3.5:4b
 ```
@@ -324,22 +328,36 @@ Each override is per voice, per text format, per language:
 |-------|----------|---------|-------------|
 | `normalization.<language>.text.enabled` | No | `true` | Override whether normalization runs for that language and text format |
 | `normalization.<language>.text.type` | No | `simple` | Normalizer for plain text: `simple`, `openai` |
-| `normalization.<language>.text.prompt_id` | No | — | Prompt from `prompts` to use for LLM-based normalization |
+| `normalization.<language>.text.prompt_id` | No | — | Prompt id from the `prompts` registry in `config.yml` to use for LLM-based normalization |
 | `normalization.<language>.ssml.enabled` | No | `true` | Override whether normalization runs for that language and text format |
 | `normalization.<language>.ssml.type` | No | `simple` | Normalizer for SSML: `simple`, `openai` |
-| `normalization.<language>.ssml.prompt_id` | No | — | Prompt from `prompts` to use for LLM-based normalization |
+| `normalization.<language>.ssml.prompt_id` | No | — | Prompt id from the `prompts` registry in `config.yml` to use for LLM-based normalization |
 
 Without a `normalization` block on a voice, the server-wide defaults from `config.yml` apply.
 
 ### Prompts
 
-Reusable LLM prompt definitions referenced by `prompt_id` in voice normalization.
+Prompts live in one place: the top-level `prompts` registry in `config.yml`, keyed by
+prompt id. Each entry holds the instruction text and the LLM model to send it to; a
+request reaches one only by referencing its id, never by inlining text.
 
 | Field | Required | Default | Description |
 |-------|----------|---------|-------------|
-| `id` | Yes | — | Unique identifier referenced by `prompt_id` |
 | `text` | Yes | — | LLM prompt instruction text |
 | `model` | Yes | — | LLM model name (e.g., `qwen3.5:4b`) |
+
+Two places reference a prompt id from that one registry:
+
+- **Server-wide** — `normalization.text.prompts.<language>` (and the `ssml` equivalent)
+  in `config.yml` maps a Language to a prompt id, so every request for that Language
+  normalizes with it.
+- **Per Voice** — `normalization.<language>.text.prompt_id` in `data/data.yml` maps a
+  Voice's override to a prompt id. A Voice's reference takes precedence over the
+  Language-level one for that request.
+
+A reference naming an id the registry does not declare — from either home — fails startup
+with one error naming every offender. A request that resolves no prompt at all is not an
+error: that is "normalization off" for the request, and the text proceeds as written.
 
 ## Audio
 

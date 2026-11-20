@@ -136,6 +136,24 @@ silero:
   # Env: TTS_SILERO__MODELS_YML_HASH
   models_yml_hash: ""
 
+# Reusable LLM prompts for text normalization, keyed by prompt id.
+# config.yml only: no CLI flag reads this block.
+# It is referenced by id from normalization.text/ssml.prompts below, and from a
+# Voice's normalization prompt_id in data/data.yml; a reference naming an id that
+# is not declared here fails startup.
+prompts:
+  # Instruction text sent to the LLM, and the LLM model to normalize with.
+  ru_text:
+    text: |
+      Ты — инструмент подготовки текста для русского TTS.
+      Твоя единственная задача — заменить цифры словами, раскрыть сокращения (т.е., т.д.) и перевести латиницу в кириллическое звучание (Apple -> Эппл).
+      
+      ЖЕСТКОЕ ПРАВИЛО:
+      1. Обычные русские слова изменяться НЕ ДОЛЖНЫ. Не меняй их падежи, склонения, времена и окончания. Оставляй их ровно в том виде, в каком они написаны.
+      2. Не занимайся лемматизацией и не пересказывай текст.
+      3. Выдавай ТОЛЬКО обработанный текст, без каких-либо комментариев.
+    model: qwen3.5:4b
+
 # Text normalization settings.
 # Env only (not available via CLI).
 normalization:
@@ -157,19 +175,11 @@ normalization:
     # Env: TTS_NORMALIZATION__TEXT__TYPE
     type: simple
 
-    # Per-Language LLM prompts for text normalization (config.yml only).
+    # Per-Language prompt references into the `prompts` registry above (config.yml only).
     # Keyed by the Language a Model Info declares, e.g. ru — not by a locale such as ru_RU.
+    # A Voice's own prompt_id takes precedence over this Language-level prompt.
     prompts:
-      ru:
-        text: |
-          Ты — инструмент подготовки текста для русского TTS.
-          Твоя единственная задача — заменить цифры словами, раскрыть сокращения (т.е., т.д.) и перевести латиницу в кириллическое звучание (Apple -> Эппл).
-          
-          ЖЕСТКОЕ ПРАВИЛО:
-          1. Обычные русские слова изменяться НЕ ДОЛЖНЫ. Не меняй их падежи, склонения, времена и окончания. Оставляй их ровно в том виде, в каком они написаны.
-          2. Не занимайся лемматизацией и не пересказывай текст.
-          3. Выдавай ТОЛЬКО обработанный текст, без каких-либо комментариев.
-        model: qwen3.5:4b
+      ru: ru_text
 
   # SSML normalization settings.
   ssml:
@@ -181,11 +191,9 @@ normalization:
     # Env: TTS_NORMALIZATION__SSML__TYPE
     type: simple
 
-    # Per-Language LLM prompts for SSML normalization.
+    # Per-Language prompt references into the `prompts` registry (config.yml only).
     # prompts:
-    #   en:
-    #     text: Normalize english text for TTS...
-    #     model: qwen3.5:4b
+    #   en: en_text
 
   # OpenAI-compatible API settings for OpenAi-based normalization.
   openai:

@@ -9,7 +9,6 @@ from src.tts.models import (
     ModelInfo,
     NormalizationType,
     PredefinedData,
-    Prompt,
     TextFormat,
     TtsResult,
     Voice,
@@ -255,21 +254,6 @@ class TestVoice:
         )
         with pytest.raises(FrozenInstanceError):
             voice.speaker = "baya"
-
-
-class TestPrompt:
-    def test_prompt_has_id_text_and_model_fields(self):
-        """Prompt dataclass has id, text, and model fields."""
-        prompt = Prompt(id="p1", text="Say hello nicely", model="gpt-4")
-        assert prompt.id == "p1"
-        assert prompt.text == "Say hello nicely"
-        assert prompt.model == "gpt-4"
-
-    def test_prompt_is_frozen(self):
-        """Prompt dataclass is immutable (frozen)."""
-        prompt = Prompt(id="p1", text="Say hello nicely", model="gpt-4")
-        with pytest.raises(FrozenInstanceError):
-            prompt.text = "Changed"
 
 
 class TestVoiceNormalization:

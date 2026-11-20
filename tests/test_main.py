@@ -18,13 +18,19 @@ from wyoming.info import Describe, Info
 from src import __metadata__
 from src import main as main_module
 from src.config import (
-    NormalizationPrompt,
     NormalizationSettings,
     OpenAiSettings,
+    PromptConfig,
     Settings,
     TextFormatNormalizationSettings,
 )
-from src.main import create_openai_client, setup_backend, warn_unreachable_prompts
+from src.main import (
+    create_openai_client,
+    setup_backend,
+    validate_prompt_references,
+    warn_unreachable_prompts,
+)
+from src.tts.models import NormalizationType, TextFormat, VoiceNormalization
 from tests.helpers import FakeDataStorage, make_model_info
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -104,9 +110,7 @@ class TestWarnUnreachablePrompts:
 
     def test_an_unreachable_prompt_is_reported(self):
         settings = NormalizationSettings(
-            text=TextFormatNormalizationSettings(
-                prompts={"ru_RU": NormalizationPrompt(text="t", model="m")}
-            )
+            text=TextFormatNormalizationSettings(prompts={"ru_RU": "ru_text"})
         )
 
         with unittest.mock.patch("src.main.logger.warning") as warning:
@@ -117,9 +121,7 @@ class TestWarnUnreachablePrompts:
 
     def test_a_reachable_prompt_is_not_reported(self):
         settings = NormalizationSettings(
-            text=TextFormatNormalizationSettings(
-                prompts={"ru": NormalizationPrompt(text="t", model="m")}
-            )
+            text=TextFormatNormalizationSettings(prompts={"ru": "ru_text"})
         )
 
         with unittest.mock.patch("src.main.logger.warning") as warning:
@@ -130,12 +132,94 @@ class TestWarnUnreachablePrompts:
     def test_reporting_does_not_raise(self):
         """The server starts either way: an inert prompt is not a startup failure."""
         settings = NormalizationSettings(
-            text=TextFormatNormalizationSettings(
-                prompts={"ru_RU": NormalizationPrompt(text="t", model="m")}
-            )
+            text=TextFormatNormalizationSettings(prompts={"ru_RU": "ru_text"})
         )
 
         assert warn_unreachable_prompts(settings, self.storage("ru")) is None
+
+
+class TestValidatePromptReferences:
+    """A reference to a prompt id the registry does not declare fails startup.
+
+    Both homes of a reference are checked in one pass — the server-wide
+    normalization settings in config.yml and a Voice's normalization in data.yml —
+    so one error names every offender rather than failing at the first: an operator
+    fixing a typo should see all of them at once.
+    """
+
+    @staticmethod
+    def settings(*, registry=None, text=None, ssml=None):
+        """Settings carrying these prompt references and this registry."""
+        return Settings(
+            prompts=registry or {},
+            normalization=NormalizationSettings(
+                text=TextFormatNormalizationSettings(prompts=text),
+                ssml=TextFormatNormalizationSettings(prompts=ssml),
+            ),
+        )
+
+    @staticmethod
+    def voice_normalization(
+        prompt_id, *, voice_id="v1", language="ru", text_format=TextFormat.TEXT
+    ):
+        return VoiceNormalization(
+            voice_id=voice_id,
+            text_format=text_format,
+            language=language,
+            type=NormalizationType.OPENAI,
+            enabled=True,
+            prompt_id=prompt_id,
+        )
+
+    def test_references_that_resolve_do_not_raise(self):
+        settings = self.settings(
+            registry={"ru_text": PromptConfig(text="t", model="m")},
+            text={"ru": "ru_text"},
+        )
+        storage = FakeDataStorage(voice_normalizations=[self.voice_normalization("ru_text")])
+
+        assert validate_prompt_references(settings, storage) is None
+
+    def test_an_unknown_language_level_id_fails_naming_where_it_is(self):
+        settings = self.settings(text={"ru": "ghost"})
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_prompt_references(settings, FakeDataStorage())
+
+        message = str(exc_info.value)
+        assert "normalization.text.prompts.ru" in message
+        assert "ghost" in message
+
+    def test_an_unknown_voice_id_fails_naming_where_it_is(self):
+        settings = self.settings(registry={"ru_text": PromptConfig(text="t", model="m")})
+        storage = FakeDataStorage(
+            voice_normalizations=[self.voice_normalization("ghost", voice_id="silero_ru-aidar")]
+        )
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_prompt_references(settings, storage)
+
+        message = str(exc_info.value)
+        assert "voice 'silero_ru-aidar'" in message
+        assert "ghost" in message
+
+    def test_every_offender_is_named_in_one_error(self):
+        settings = self.settings(text={"ru": "ghost-a"}, ssml={"en": "ghost-b"})
+        storage = FakeDataStorage(voice_normalizations=[self.voice_normalization("ghost-c")])
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_prompt_references(settings, storage)
+
+        message = str(exc_info.value)
+        for offender in (
+            "normalization.text.prompts.ru",
+            "normalization.ssml.prompts.en",
+            "voice 'v1'",
+            "ghost-a",
+            "ghost-b",
+            "ghost-c",
+        ):
+            assert offender in message, f"{offender} missing from: {message}"
 
 
 COMMAND = "wyoming-tts-hub"

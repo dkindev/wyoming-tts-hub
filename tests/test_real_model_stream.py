@@ -257,6 +257,7 @@ async def synthesize_and_read(settings: Settings) -> StreamedRequest:
                     openai_client=None,
                     settings=settings.normalization,
                     storage=storage,
+                    prompts=settings.prompts,
                 ),
             ).invoke,
         ],

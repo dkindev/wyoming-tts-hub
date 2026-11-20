@@ -1013,69 +1013,34 @@ models:
         assert "upstream_id" in message
 
 
-class TestGetPrompt:
-    """Tests for get_prompt() method."""
+class TestLegacyPromptsSection:
+    """The retired data-file prompts list is ignored rather than read.
 
-    def test_get_prompt_returns_prompt(self, tmp_path):
-        """get_prompt should return Prompt for the given prompt_id."""
+    Prompts now live in the `prompts` registry in config.yml, so a data file that
+    still carries the old section loads without complaint — and nothing resolves
+    through it, because the storage no longer reads that section at all.
+    """
+
+    def test_a_prompts_section_is_ignored(self, tmp_path):
         config_yml = tmp_path / "config.yml"
         config_yml.write_text(
             """
 prompts:
-  - id: p1
-    text: "Say hello nicely"
-    model: gpt-4
-models: {}
-voices: []
+  - id: ru_text
+    text: "Normalize Russian text"
+    model: qwen3.5:4b
+models:
+  v5_6_ru:
+    engine_type: silero
+    languages: [ru]
+    voices:
+      - name: aidar
 """
         )
         storage = make_storage(str(config_yml))
-        prompt = storage.get_prompt("p1")
-        assert prompt is not None
-        assert prompt.id == "p1"
-        assert prompt.text == "Say hello nicely"
-        assert prompt.model == "gpt-4"
 
-    def test_get_prompt_returns_none_for_missing_id(self, tmp_path):
-        """get_prompt should return None for unknown prompt_id."""
-        config_yml = tmp_path / "config.yml"
-        config_yml.write_text(
-            """
-prompts:
-  - id: p1
-    text: "Say hello nicely"
-    model: gpt-4
-models: {}
-voices: []
-"""
-        )
-        storage = make_storage(str(config_yml))
-        assert storage.get_prompt("unknown") is None
-
-    def test_get_prompt_from_empty_prompts(self, tmp_path):
-        """get_prompt should return None when prompts list is empty."""
-        config_yml = tmp_path / "config.yml"
-        config_yml.write_text(
-            """
-prompts: []
-models: {}
-voices: []
-"""
-        )
-        storage = make_storage(str(config_yml))
-        assert storage.get_prompt("p1") is None
-
-    def test_get_prompt_from_missing_prompts_key(self, tmp_path):
-        """get_prompt should return None when prompts key is absent."""
-        config_yml = tmp_path / "config.yml"
-        config_yml.write_text(
-            """
-models: {}
-voices: []
-"""
-        )
-        storage = make_storage(str(config_yml))
-        assert storage.get_prompt("p1") is None
+        assert [voice.id for voice in storage.get_voices()] == ["v5_6_ru-aidar"]
+        assert not hasattr(storage, "get_prompt"), "the data-file prompt mechanism still exists"
 
 
 class TestGetVoiceNormalization:
@@ -1548,17 +1513,13 @@ models:
 
         assert storage.get_voice("v5_6_ru-aidar").speaker == "aidar"
 
-    @pytest.mark.parametrize("section", ["models", "prompts"])
-    def test_an_empty_section_is_read_as_absent(self, tmp_path, section):
+    def test_an_empty_section_is_read_as_absent(self, tmp_path):
         """A section written as null is a section with nothing in it, not a crash."""
-        contents = (
-            MODEL_WITH_VOICE if section == "models" else f"{MODEL_WITH_VOICE}\n{section}: null\n"
-        )
-        path = write_data_file(tmp_path, contents)
+        path = write_data_file(tmp_path, "models: null\n")
 
         storage = make_storage(path)
 
-        assert storage.get_model_infos() if section == "models" else storage.get_voices()
+        assert storage.get_model_infos() == []
 
     def test_null_voices_are_no_voices(self, tmp_path):
         """A Model Info may carry no voices at all, and saying so explicitly is allowed."""
@@ -1633,7 +1594,6 @@ models:
         [
             pytest.param("- one\n- two\n", id="a-list"),
             pytest.param("models: v5_6_ru\n", id="models-is-not-a-mapping"),
-            pytest.param("prompts:\n  id: ru_text\n", id="prompts-is-not-a-list"),
         ],
     )
     def test_a_data_file_of_the_wrong_shape_is_refused_by_name(self, tmp_path, contents):
@@ -1648,9 +1608,6 @@ models:
     @pytest.mark.parametrize(
         ("contents", "expected"),
         [
-            pytest.param("prompts:\n  - text: hi\n    model: m\n", "id", id="prompt-without-an-id"),
-            pytest.param("prompts:\n  - null\n", "prompts", id="prompt-that-is-null"),
-            pytest.param("prompts:\n  - a string\n", "prompts", id="prompt-that-is-a-string"),
             pytest.param(
                 "models:\n  m:\n    engine_type: silero\n    languages: [ru]\n"
                 "    voices:\n      - name: aidar\n        normalization: ru\n",
@@ -1721,7 +1678,11 @@ models:
         assert storage.get_model_info("v5_6_ru").languages == ["ru", "en"]
 
     def test_a_normalization_block_written_as_documented_is_read(self, tmp_path):
-        """A correctly shaped override survives; only the malformed ones are refused."""
+        """A correctly shaped override survives; only the malformed ones are refused.
+
+        The `prompt_id` it carries names an entry in config.yml's prompt registry,
+        which this file does not read: only the reference is parsed here.
+        """
         path = write_data_file(
             tmp_path,
             """
@@ -1737,10 +1698,6 @@ models:
               enabled: true
               type: openai
               prompt_id: ru_text
-prompts:
-  - id: ru_text
-    text: "Normalize Russian text"
-    model: qwen3.5:4b
 """,
         )
 
@@ -1750,4 +1707,4 @@ prompts:
 
         assert override.type.value == "openai"
         assert override.enabled is True
-        assert storage.get_prompt("ru_text").model == "qwen3.5:4b"
+        assert override.prompt_id == "ru_text"

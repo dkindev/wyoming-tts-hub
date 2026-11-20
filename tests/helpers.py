@@ -19,7 +19,6 @@ from src.tts.models import (
     BackendType,
     EngineType,
     ModelInfo,
-    Prompt,
     TextFormat,
     TtsResult,
     Voice,
@@ -375,10 +374,9 @@ class FakeDataStorage(DataStorage):
     absent, so Hub-side guards for that case can be exercised.
     """
 
-    def __init__(self, models=None, voices=None, voice_normalizations=None, prompts=None):
+    def __init__(self, models=None, voices=None, voice_normalizations=None):
         self._models = {model_info.id: model_info for model_info in models or []}
         self._voices = {voice.id: voice for voice in voices or []}
-        self._prompts = {prompt.id: prompt for prompt in prompts or []}
         self._voice_normalizations = {
             f"{vn.voice_id}__{vn.text_format.value}__{vn.language}": vn
             for vn in voice_normalizations or []
@@ -396,13 +394,13 @@ class FakeDataStorage(DataStorage):
     def get_model_infos(self) -> list[ModelInfo]:
         return list(self._models.values())
 
-    def get_prompt(self, prompt_id: str) -> Prompt | None:
-        return self._prompts.get(prompt_id)
-
     def get_voice_normalization(
         self, voice_id: str, text_format: TextFormat, language: str
     ) -> VoiceNormalization | None:
         return self._voice_normalizations.get(f"{voice_id}__{text_format.value}__{language}")
+
+    def get_voice_normalizations(self) -> list[VoiceNormalization]:
+        return list(self._voice_normalizations.values())
 
 
 def make_hub(

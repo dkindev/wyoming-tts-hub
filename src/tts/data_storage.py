@@ -11,7 +11,6 @@ from src.tts.models import (
     ModelInfo,
     NormalizationType,
     PredefinedData,
-    Prompt,
     TextFormat,
     Voice,
     VoiceNormalization,
@@ -36,13 +35,13 @@ class DataStorage(ABC):
         ...
 
     @abstractmethod
-    def get_prompt(self, prompt_id: str) -> Prompt | None:
-        ...
-
-    @abstractmethod
     def get_voice_normalization(
         self, voice_id: str, text_format: TextFormat, language: str
     ) -> VoiceNormalization | None:
+        ...
+
+    @abstractmethod
+    def get_voice_normalizations(self) -> list[VoiceNormalization]:
         ...
 
 
@@ -81,9 +80,6 @@ class YamlDataStorage(DataStorage):
             model_info.id: model_info for model_info in config_model.models
         }
         self._voices_by_id: dict[str, Voice] = {v.id: v for v in config_model.voices}
-        self._prompts: dict[str, Prompt] = (
-            {p.id: p for p in config_model.prompts} if config_model.prompts else {}
-        )
         self._voice_normalizations: dict[str, VoiceNormalization] = (
             {
                 f"{vn.voice_id}__{vn.text_format.value}__{vn.language}": vn
@@ -136,13 +132,10 @@ class YamlDataStorage(DataStorage):
                     )
                 )
 
-        prompts_list = self._parse_prompts(data)
-
         logger.debug("Configuration loaded.")
         return PredefinedData(
             models=models_list,
             voices=voices_list,
-            prompts=prompts_list if prompts_list else None,
             voice_normalizations=voice_normalizations_list if voice_normalizations_list else None,
         )
 
@@ -270,13 +263,6 @@ class YamlDataStorage(DataStorage):
                 f"but it holds a {type(models_section).__name__}"
             )
 
-        prompts_section = data.get("prompts")
-        if prompts_section is not None and not isinstance(prompts_section, list):
-            raise ValueError(
-                f"The 'prompts' section of '{config_path}' must be a list of prompts, but it "
-                f"holds a {type(prompts_section).__name__}"
-            )
-
     @staticmethod
     def _parse_voice_normalization(
         voice_entry: dict,
@@ -328,31 +314,6 @@ class YamlDataStorage(DataStorage):
                     prompt_id=prompt_id,
                 )
                 voice_normalizations_list.append(vn)
-
-    @staticmethod
-    def _parse_prompts(data: dict) -> list[Prompt]:
-        prompts_list: list[Prompt] = []
-        for index, prompt_entry in enumerate(data.get("prompts") or []):
-            if not isinstance(prompt_entry, dict):
-                raise ValueError(
-                    f"A prompt in the 'prompts' section must be a mapping of its fields, but "
-                    f"entry {index} is a {type(prompt_entry).__name__}"
-                )
-
-            for required in ("id", "text", "model"):
-                if required not in prompt_entry:
-                    raise ValueError(
-                        f"A prompt in the 'prompts' section is missing its required "
-                        f"'{required}' (entry {index})"
-                    )
-
-            prompt = Prompt(
-                id=prompt_entry["id"],
-                text=prompt_entry["text"],
-                model=prompt_entry["model"],
-            )
-            prompts_list.append(prompt)
-        return prompts_list
 
     @staticmethod
     def _check_active_models(config: PredefinedData, active_models: list[str] | None) -> None:
@@ -445,7 +406,6 @@ class YamlDataStorage(DataStorage):
         return PredefinedData(
             models=served_models,
             voices=filtered_voices,
-            prompts=config.prompts,
             voice_normalizations=config.voice_normalizations,
         )
 
@@ -461,10 +421,10 @@ class YamlDataStorage(DataStorage):
     def get_model_infos(self) -> list[ModelInfo]:
         return list(self._models.values())
 
-    def get_prompt(self, prompt_id: str) -> Prompt | None:
-        return self._prompts.get(prompt_id)
-
     def get_voice_normalization(
         self, voice_id: str, text_format: TextFormat, language: str
     ) -> VoiceNormalization | None:
         return self._voice_normalizations.get(f"{voice_id}__{text_format.value}__{language}")
+
+    def get_voice_normalizations(self) -> list[VoiceNormalization]:
+        return list(self._voice_normalizations.values())

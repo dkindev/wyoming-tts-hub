@@ -209,15 +209,71 @@ class TestWhatTheExamplesDeclare:
                 assert override.type.value == declared["type"]
                 assert override.enabled is declared["enabled"]
 
-    def test_a_documented_prompt_is_read(self, tmp_path):
-        """A prompt the example references has to be there, or the reference is a lie."""
+    def test_a_documented_prompt_is_read(self):
+        """A prompt the example references has to be there, or the reference is a lie.
+
+        The Voice's `prompt_id` names an entry in config.yml's prompt registry —
+        nothing in the data file the example is loaded from carries one.
+        """
         example = normalization_example()
         written = yaml.safe_load(example)
         declared = written["models"][SILERO_RU_MODEL]["voices"][0]["normalization"]
         prompt_id = declared["ru"]["text"]["prompt_id"]
-        storage = load_example(tmp_path, example, 1)
+        registry = yaml.safe_load(CONFIG_YML.read_text())["prompts"]
 
-        assert storage.get_prompt(prompt_id) is not None, f"{prompt_id} was not read"
+        assert prompt_id in registry, f"{prompt_id} is not in the config.yml prompt registry"
+
+
+class TestPromptRegistryDocumentation:
+    """The README says where prompts live and how a request reaches one."""
+
+    @staticmethod
+    def prompts_section() -> str:
+        """The `### Prompts` section of the README, up to the next heading."""
+        return README.read_text().split("### Prompts", 1)[1].split("\n###", 1)[0]
+
+    def test_the_section_says_the_registry_lives_in_config_yml(self):
+        """A reader looking for the registry must be sent to the file that holds it."""
+        section = self.prompts_section()
+
+        assert "config.yml" in section
+        assert "prompt id" in section or "keyed by" in section
+
+    def test_the_section_documents_both_id_references(self):
+        """Both homes of a reference name an id from the one registry."""
+        section = self.prompts_section()
+
+        assert "normalization.text.prompts" in section, "the Language-level reference is missing"
+        assert "prompt_id" in section, "the Voice-level reference is missing"
+
+    def test_the_section_says_what_happens_when_nothing_resolves(self):
+        """An undeclared id fails startup; a request with no prompt is not an error."""
+        section = self.prompts_section()
+
+        assert "fails startup" in section
+        assert "normalization off" in section
+
+
+class TestPromptGlossary:
+    """The glossary names the one registry and both ways into it."""
+
+    @staticmethod
+    def prompt_entry() -> str:
+        """The **Prompt** entry, up to the next term."""
+        return GLOSSARY.read_text().split("**Prompt**:", 1)[1].split("\n**", 1)[0]
+
+    def test_the_entry_says_prompts_live_in_a_registry_keyed_by_id(self):
+        entry = " ".join(self.prompt_entry().split())
+
+        assert "config.yml" in entry
+        assert "registry" in entry
+        assert "id" in entry
+
+    def test_the_relationships_say_both_references_use_the_registry(self):
+        relationships = GLOSSARY.read_text().split("## Relationships", 1)[1]
+
+        assert "VoiceNormalizations" in relationships
+        assert "registry" in relationships
 
 
 class TestQwenDocumentation:

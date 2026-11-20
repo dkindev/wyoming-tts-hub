@@ -1,4 +1,4 @@
-from src.config import NormalizationSettings, TextFormatNormalizationSettings
+from src.config import NormalizationSettings, PromptConfig, TextFormatNormalizationSettings
 from src.tts.data_storage import YamlDataStorage
 from src.tts.models import TextFormat
 from src.tts.preprocessing import (
@@ -7,6 +7,9 @@ from src.tts.preprocessing import (
     TextNormalizerFactory,
 )
 from tests.helpers import make_voice
+
+# The prompt registry the Voice's prompt_id resolves against, as config.yml holds it.
+REGISTRY = {"ru_text": PromptConfig(text="Normalize Russian text", model="qwen3.5:4b")}
 
 YAML_WITH_LLM_NORMALIZATION = """
 models:
@@ -21,11 +24,6 @@ models:
               enabled: true
               type: openai
               prompt_id: ru_text
-
-prompts:
-  - id: ru_text
-    text: "Normalize Russian text"
-    model: qwen3.5:4b
 """
 
 YAML_WITH_DISABLED_NORMALIZATION = """
@@ -41,11 +39,6 @@ models:
               enabled: false
               type: openai
               prompt_id: ru_text
-
-prompts:
-  - id: ru_text
-    text: "Normalize Russian text"
-    model: qwen3.5:4b
 """
 
 YAML_WITHOUT_NORMALIZATION = """
@@ -70,6 +63,7 @@ class TestE2EVoiceNormalizationLLM:
             openai_client=mock_openai_client,
             settings=NormalizationSettings(),
             storage=storage,
+            prompts=REGISTRY,
         )
 
         voice = make_voice(
@@ -79,6 +73,7 @@ class TestE2EVoiceNormalizationLLM:
         result = factory.create(voice=voice, text_format=TextFormat.TEXT, language="ru")
 
         assert isinstance(result, OpenAiTextNormalizer)
+        assert result._model == "qwen3.5:4b"
 
 
 class TestE2EVoiceNormalizationDisabled:
@@ -93,6 +88,7 @@ class TestE2EVoiceNormalizationDisabled:
             openai_client=mock_openai_client,
             settings=NormalizationSettings(),
             storage=storage,
+            prompts=REGISTRY,
         )
 
         voice = make_voice(
@@ -119,6 +115,7 @@ class TestE2ENoVoiceNormalizationFallsThrough:
             openai_client=mock_openai_client,
             settings=settings,
             storage=storage,
+            prompts=REGISTRY,
         )
 
         voice = make_voice(

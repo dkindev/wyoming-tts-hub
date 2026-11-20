@@ -44,15 +44,12 @@ class TorchSettings(BaseModel):
     """Flush denormal floats for performance (torch.set_flush_denormal)."""
 
 
-class NormalizationPrompt(BaseModel):
-    text: str = Field(default="", description="System prompt for normalization.")
-    """System prompt for normalization."""
+class PromptConfig(BaseModel):
+    text: str = Field(description="Instruction text for LLM-based text normalization.")
+    """Instruction text for LLM-based text normalization."""
 
-    model: str = Field(
-        default="",
-        description="System LLM model name for normalization.",
-    )
-    """System LLM model name for normalization."""
+    model: str = Field(description="LLM model name to normalize with.")
+    """LLM model name to normalize with."""
 
 
 class TextFormatNormalizationSettings(BaseModel):
@@ -67,11 +64,11 @@ class TextFormatNormalizationSettings(BaseModel):
     )
     """Normalizer type (simple, openai)."""
 
-    prompts: dict[str, NormalizationPrompt] | None = Field(
+    prompts: dict[str, str] | None = Field(
         default_factory=dict,
-        description="A dictionary of prompts indexed by the Language a Model Info declares.",
+        description="A mapping of Language to a prompt id in the top-level prompts registry.",
     )
-    """A dictionary of prompts indexed by the Language a Model Info declares."""
+    """A mapping of Language to a prompt id in the top-level `prompts` registry."""
 
 
 class OpenAiSettings(BaseModel):
@@ -321,6 +318,16 @@ class Settings(BaseSettings):
     """
 
     silero: SileroSettings = Field(default_factory=SileroSettings)
+    prompts: dict[str, PromptConfig] = Field(
+        default_factory=dict,
+        description="Reusable LLM prompts for text normalization, keyed by prompt id.",
+    )
+    """Reusable LLM prompts for text normalization, keyed by prompt id.
+
+    Server-wide per-Language normalization settings and a Voice's normalization
+    reference an entry here by id. The block belongs in `config.yml`: it generates
+    no CLI flag.
+    """
     normalization: NormalizationSettings = Field(
         default_factory=NormalizationSettings,
     )
@@ -367,7 +374,9 @@ class CustomYamlSource(YamlConfigSettingsSource):
 
 
 class CliArgsSource(PydanticBaseSettingsSource):
-    _fields_to_skip = ["normalization", "silero"]
+    # Sections written as structured blocks rather than scalar settings: the CLI
+    # generator would flatten them into flags that cannot hold them.
+    _fields_to_skip = ["normalization", "silero", "prompts"]
 
     def get_field_value(self, field, field_name):
         return None

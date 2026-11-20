@@ -1,6 +1,6 @@
 import pytest
 
-from src.config import NormalizationPrompt, NormalizationSettings, TextFormatNormalizationSettings
+from src.config import NormalizationSettings, PromptConfig, TextFormatNormalizationSettings
 from src.tts.middleware import (
     NormalizeTextMiddleware,
     ResolveLanguageMiddleware,
@@ -9,7 +9,6 @@ from src.tts.middleware import (
 )
 from src.tts.models import (
     NormalizationType,
-    Prompt,
     TextFormat,
     VoiceNormalization,
 )
@@ -35,8 +34,16 @@ MAX_SENTENCE_CHARS = 20
 OVERRIDE_PROMPT_TEXT = "PROMPT-FROM-OVERRIDE"
 DEFAULT_PROMPT_TEXT = "PROMPT-FROM-DEFAULT"
 
+# The registry every chain in this file resolves prompt ids against. `default` is
+# what the server-wide Language-level setting points at, `p1` what a Voice override
+# names; neither id equals its text, so a test cannot pass by matching one to the other.
+REGISTRY = {
+    "default": PromptConfig(text=DEFAULT_PROMPT_TEXT, model="gpt-4o-mini"),
+    "p1": PromptConfig(text=OVERRIDE_PROMPT_TEXT, model="gpt-4o-mini"),
+}
 
-def make_storage(*, overrides=(), prompts=(), languages=(LANGUAGE,), auto_detected=False):
+
+def make_storage(*, overrides=(), languages=(LANGUAGE,), auto_detected=False):
     """Return a DataStorage holding the Voice under test plus normalization overrides."""
     return FakeDataStorage(
         models=[
@@ -46,7 +53,6 @@ def make_storage(*, overrides=(), prompts=(), languages=(LANGUAGE,), auto_detect
         ],
         voices=[make_voice(voice_id=VOICE_ID, name="aidar", model=MODEL_ID)],
         voice_normalizations=list(overrides),
-        prompts=list(prompts),
     )
 
 
@@ -69,12 +75,9 @@ def make_override(
     )
 
 
-def prompt_for(prompt_id, text):
-    return Prompt(id=prompt_id, text=text, model="gpt-4o-mini")
-
-
-def default_prompts(text=DEFAULT_PROMPT_TEXT):
-    return {LANGUAGE: NormalizationPrompt(text=text, model="gpt-4o-mini")}
+def default_prompts():
+    """The server-wide Language-level reference, pointing at REGISTRY's `default` entry."""
+    return {LANGUAGE: "default"}
 
 
 def build_chain(
@@ -85,6 +88,7 @@ def build_chain(
     default_enabled=False,
     default_type=NormalizationType.SIMPLE,
     default_normalization_prompts=None,
+    prompts=REGISTRY,
     sentencizer_factory=None,
 ):
     """Return the middleware chain as wired in main.py, with the given configuration."""
@@ -109,6 +113,7 @@ def build_chain(
                     )
                 ),
                 storage=storage,
+                prompts=prompts,
             ),
         ).invoke,
     ]
@@ -309,7 +314,6 @@ class TestNormalizationSelection:
         uses_openai = override_type is NormalizationType.OPENAI
         storage = make_storage(
             overrides=[make_override(type=override_type, prompt_id="p1" if uses_openai else None)],
-            prompts=[prompt_for("p1", OVERRIDE_PROMPT_TEXT)] if uses_openai else [],
         )
         engine = FakeTtsEngine(make_model_info(id=MODEL_ID), samples_per_sentence=1000)
         hub = make_hub(
@@ -382,7 +386,6 @@ class TestNormalizationSelection:
         """A disabled override means no normalization, whatever the default says."""
         storage = make_storage(
             overrides=[make_override(type=NormalizationType.OPENAI, enabled=False, prompt_id="p1")],
-            prompts=[prompt_for("p1", OVERRIDE_PROMPT_TEXT)],
         )
         engine = FakeTtsEngine(make_model_info(id=MODEL_ID), samples_per_sentence=1000)
         hub = make_hub(
@@ -408,7 +411,6 @@ class TestNormalizationSelection:
         """An unresolvable override Prompt with nothing to fall back on gets no normalizer."""
         storage = make_storage(
             overrides=[make_override(type=NormalizationType.OPENAI, prompt_id="missing-prompt")],
-            prompts=[],
         )
         engine = FakeTtsEngine(make_model_info(id=MODEL_ID), samples_per_sentence=1000)
         hub = make_hub(
@@ -433,7 +435,6 @@ class TestNormalizationSelection:
         """
         storage = make_storage(
             overrides=[make_override(type=NormalizationType.OPENAI, prompt_id="missing-prompt")],
-            prompts=[],
         )
         engine = FakeTtsEngine(make_model_info(id=MODEL_ID), samples_per_sentence=1000)
         hub = make_hub(

@@ -97,5 +97,4 @@ def mock_storage():
     """Mock DataStorage returning None for all normalization lookups."""
     storage = unittest.mock.MagicMock()
     storage.get_voice_normalization.return_value = None
-    storage.get_prompt.return_value = None
     return storage
