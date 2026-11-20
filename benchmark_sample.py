@@ -345,8 +345,8 @@ class BenchmarkStack:
             settings.env_type == "development",
         )
 
-    def active_voice(self) -> Voice:
-        """The first Voice of an Active Model Info, so the benchmark runs unconfigured."""
+    def default_voice(self) -> Voice:
+        """The first Voice of an Enabled Model Info, so the benchmark runs unconfigured."""
         return self.data_storage.get_voices()[0]
 
     def language_of(self, voice: Voice) -> str | None:
@@ -448,7 +448,7 @@ async def run_benchmark(
             (v for v in stack.data_storage.get_voices() if v.id == voice_id),
             None,
         )
-        or stack.active_voice()
+        or stack.default_voice()
     )
     requested_text = text or default_text_for(stack.language_of(voice))
 

@@ -62,6 +62,19 @@ def yaml_examples(text: str) -> list[str]:
     return [block.strip() for block in re.findall(r"```yaml\n(.*?)```", text, re.DOTALL)]
 
 
+RETIRED_MODEL_SETTINGS = ("active_models", "warmup_models", "warmup_voices", "allowlist")
+"""The settings config.yml replaced; no glossary term may cite them."""
+
+
+def glossary_entry(term: str) -> str:
+    """One **Term**: entry from the glossary, up to the next term."""
+    glossary = GLOSSARY.read_text()
+    assert f"**{term}**:" in glossary, f"no glossary entry for {term}"
+    remainder = glossary.split(f"**{term}**:", 1)[1]
+
+    return re.split(r"\n\*\*[^*]+\*\*:", remainder, maxsplit=1)[0]
+
+
 def documented_fields(heading: str) -> set[str]:
     """The field names in the first column of the table under a heading.
 
@@ -262,13 +275,8 @@ class TestPromptRegistryDocumentation:
 class TestPromptGlossary:
     """The glossary names the one registry and both ways into it."""
 
-    @staticmethod
-    def prompt_entry() -> str:
-        """The **Prompt** entry, up to the next term."""
-        return GLOSSARY.read_text().split("**Prompt**:", 1)[1].split("\n**", 1)[0]
-
     def test_the_entry_says_prompts_live_in_a_registry_keyed_by_id(self):
-        entry = " ".join(self.prompt_entry().split())
+        entry = " ".join(glossary_entry("Prompt").split())
 
         assert "config.yml" in entry
         assert "registry" in entry
@@ -279,6 +287,59 @@ class TestPromptGlossary:
 
         assert "VoiceNormalizations" in relationships
         assert "registry" in relationships
+
+
+class TestRewiredGlossary:
+    """The glossary follows config.yml, not the settings it replaced."""
+
+    def test_the_served_model_term_matches_the_enabled_field(self):
+        glossary = GLOSSARY.read_text()
+
+        assert "**Enabled Model Info**:" in glossary
+        assert "**Active Model Info**:" not in glossary
+        assert "`enabled`" in glossary_entry("Enabled Model Info")
+
+    def test_no_term_is_defined_by_a_deleted_setting(self):
+        definitions = GLOSSARY.read_text().split("## Relationships", 1)[0]
+
+        for retired in RETIRED_MODEL_SETTINGS:
+            assert retired not in definitions, f"a term still cites the deleted {retired}"
+
+    def test_relationships_name_the_enabled_model_info_and_no_deleted_lists(self):
+        relationships = GLOSSARY.read_text().split("## Relationships", 1)[1]
+
+        assert "**Enabled Model Info**" in relationships
+        assert "**Active Model Info**" not in relationships
+        for retired in RETIRED_MODEL_SETTINGS:
+            assert retired not in relationships
+
+    def test_voice_prompt_warmup_is_selected_by_the_voice_flag(self):
+        entry = " ".join(glossary_entry("Voice Prompt warm-up").split())
+
+        assert "`warmup` flag" in entry
+        assert "warm-up list" not in entry
+
+    def test_upstream_id_cites_the_current_flags_not_the_deleted_lists(self):
+        entry = " ".join(glossary_entry("Upstream Id").split())
+
+        assert "`enabled`" in entry
+        assert "`warmup`" in entry
+        for retired in RETIRED_MODEL_SETTINGS:
+            assert retired not in entry
+
+    def test_the_prompt_entry_names_both_references_into_the_registry(self):
+        entry = " ".join(glossary_entry("Prompt").split())
+
+        assert "per-Language" in entry
+        assert "registry" in entry
+        assert "VoiceNormalizations" in entry
+
+    def test_reference_audio_records_its_home_without_a_voice_profile_term(self):
+        glossary = GLOSSARY.read_text()
+        entry = " ".join(glossary_entry("Reference Audio").split())
+
+        assert "data/voice_profiles/" in entry
+        assert "**Voice Profile**" not in glossary
 
 
 class TestQwenDocumentation:

@@ -33,10 +33,10 @@ null, empty, or whitespace-only value means the local `id` is used. Clients,
 `enabled`, `warmup`, logs, and operator-facing errors always use the local `id`.
 _Avoid_: model id, remote id (when meaning the local identity)
 
-**Active Model Info**:
+**Enabled Model Info**:
 A **Model Info** that the running instance serves, because its `enabled` flag is
 true (the default). No other switch selects what is served.
-_Avoid_: loaded model, warmed-up model
+_Avoid_: Active Model Info, loaded model, warmed-up model
 
 ### Voices
 
@@ -56,7 +56,8 @@ _Avoid_: Speaker (when meaning a named voice)
 
 **Reference Audio**:
 The audio a **Voice** carries as the source of its timbre for a cloning **TTS
-Engine**. It is input to a **Voice Prompt**, not audio that is played back.
+Engine**, kept under `data/voice_profiles/`. It is input to a **Voice Prompt**,
+not audio that is played back.
 _Avoid_: voice sample, reference clip, sample
 
 **Voice Prompt**:
@@ -82,9 +83,9 @@ _Avoid_: Normalization override, voice normalisation config
 **Prompt**:
 A reusable LLM prompt definition held in the `prompts` registry in `config.yml`,
 keyed by id, that specifies the instruction text and which LLM model to use for
-LLM-based **Text Normalization**. Server-wide normalization settings and
-**VoiceNormalizations** both reference a **Prompt** by that id; a **Voice**'s
-reference takes precedence for its request. It is unrelated to a **Voice Prompt**,
+LLM-based **Text Normalization**. Server-wide per-Language prompts and
+**VoiceNormalizations** both reference a **Prompt** by id in that registry; a
+**Voice**'s reference takes precedence for its request. It is unrelated to a **Voice Prompt**,
 which conditions a cloning **TTS Engine** on **Reference Audio**.
 _Avoid_: LLM instruction, Voice Prompt
 
@@ -152,7 +153,7 @@ _Avoid_: Audio pipeline, post-processing (alone)
   **Reference Audio** has no Voice Prompt to warm
 - A **Voice** has zero or more **VoiceNormalizations**; a **Prompt** is referenced
   by zero or more **VoiceNormalizations**. Both those references and server-wide
-  normalization settings name a **Prompt** by id in the same `prompts` registry in
+  per-Language prompts name a **Prompt** by id in the same `prompts` registry in
   `config.yml`; a **Voice**'s reference takes precedence over a server-wide one
 - A **Model Info**'s declared **Languages** are the source of truth advertised
   for its **Voices**
@@ -168,9 +169,9 @@ _Avoid_: Audio pipeline, post-processing (alone)
 - A **Frame** is a view over a slice of a **Chunk**, sized by the configured frame
   duration, produced by Audio Post-processing's final framing step
 - A **Model Info** is loaded on the first synthesis request for it, unless its
-  `warmup` flag pre-warms it at startup; only an **Active Model Info** can be
+  `warmup` flag pre-warms it at startup; only an **Enabled Model Info** can be
   warmed
-- Only the **Voices** of **Active Model Infos** are advertised over the Wyoming
+- Only the **Voices** of **Enabled Model Infos** are advertised over the Wyoming
   protocol, plus their per-**Model Info** **Languages**
 - A **Text Format** is chosen per request rather than advertised: the Wyoming
   protocol announces a **Voice**, its **Languages** and its speakers, and says
