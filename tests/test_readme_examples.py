@@ -26,8 +26,13 @@ SILERO_UPSTREAM_IDS = {
 
 QWEN_BASE_MODEL = "qwen3_base"
 QWEN_BASE_UPSTREAM = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
+QWEN_BASE_VOICE = "bandit"
+"""The cloning Voice the shipped data file declares for the Base checkpoint."""
 QWEN_CUSTOM_VOICE_MODEL = "qwen3_custom_voice"
 QWEN_CUSTOM_VOICE_UPSTREAM = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
+
+VOICE_PROFILES_DIR = Path("data") / "voice_profiles"
+"""The directory Reference Audio ships under."""
 
 MODELS_DIR = "models"
 """The directory the server caches models under, as the documentation names it."""
@@ -327,6 +332,47 @@ class TestShippedQwenExample:
         assert served_model_ids
         assert QWEN_BASE_MODEL not in served_model_ids
         assert QWEN_CUSTOM_VOICE_MODEL not in served_model_ids
+
+
+def shipped_voice(voice_id: str) -> Voice:
+    """A Voice the shipped data file declares, read the way the server reads it."""
+    storage = YamlDataStorage(config_path_or_model=DATA_YML, active_models=declared_model_ids())
+    voice = storage.get_voice(voice_id)
+
+    assert voice is not None, f"{voice_id} is not declared by the shipped data file"
+    return voice
+
+
+class TestShippedReferenceAudio:
+    """The shipped cloning Voice's Reference Audio has to be a file that is there."""
+
+    def test_the_shipped_reference_audio_is_a_file_at_the_path_its_voice_names(self):
+        """A path naming nothing builds no Voice Prompt, only a failure at warm-up."""
+        voice = shipped_voice(f"{QWEN_BASE_MODEL}-{QWEN_BASE_VOICE}")
+
+        assert voice.ref_audio, "the cloning Voice names no Reference Audio"
+        assert (
+            REPO_ROOT / voice.ref_audio
+        ).is_file(), f"{voice.ref_audio} is named by the shipped Voice but is not a file"
+
+    def test_the_shipped_reference_audio_lives_under_the_voice_profiles_directory(self):
+        """Reference Audio has one home, and the directory it moved from is gone."""
+        voice = shipped_voice(f"{QWEN_BASE_MODEL}-{QWEN_BASE_VOICE}")
+
+        assert Path(voice.ref_audio).parent == VOICE_PROFILES_DIR
+        assert not (REPO_ROOT / "data" / "reference").exists()
+
+    def test_the_readme_cloning_example_names_the_shipped_reference_audio(self):
+        """The path and extension a reader replaces are the ones that ship."""
+        voice = shipped_voice(f"{QWEN_BASE_MODEL}-{QWEN_BASE_VOICE}")
+        readme = README.read_text()
+        example = yaml.safe_load(qwen_models_example())
+        readme_ref_audio = example["models"][QWEN_BASE_MODEL]["voices"][0]["ref_audio"]
+        qwen_section = readme.split("#### Qwen3-TTS", 1)[1].split("\n####", 1)[0]
+
+        assert readme_ref_audio == voice.ref_audio
+        assert voice.ref_audio in readme
+        assert "data/reference/" not in qwen_section
 
 
 class TestShippedWarmup:

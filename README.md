@@ -232,7 +232,7 @@ a client may omit the Language, declare `language_auto_detected: true`; with any
 other Language those Speakers speak that Language in their own timbre.
 
 This example declares one model of each family; the same entries ship in
-`data/data.yml`. Replace `data/reference/bandit.wav` with a clip of the voice
+`data/data.yml`. Replace `data/voice_profiles/bandit.mp3` with a clip of the voice
 you want to clone. Neither model is downloaded until its id is added to
 `active_models` in `config.yml` (or `TTS_ACTIVE_MODELS`); it is then fetched on
 first use, or at startup when also listed in `warmup_models`.
@@ -247,7 +247,7 @@ models:
     revision: fd4b254389122332181a7c3db7f27e918eec64e3
     voices:
       - name: bandit
-        ref_audio: data/reference/bandit.wav  # replace with your own clip
+        ref_audio: data/voice_profiles/bandit.mp3  # replace with your own clip
         ref_text: "Привет! Я твой новый голос. Я буду жить на этой странице донатов."
   qwen3_custom_voice:
     engine_type: qwen3

@@ -33,7 +33,7 @@ models:
     voices:
       - name: bandit
         # Replace with a clip of the voice you want to clone.
-        ref_audio: data/reference/bandit.mp3
+        ref_audio: data/voice_profiles/bandit.mp3
         ref_text: "Привет! Я твой новый голос. Я буду жить на этой странице донатов."
   qwen3_custom_voice:
     engine_type: qwen3
