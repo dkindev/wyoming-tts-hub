@@ -160,12 +160,12 @@ class TtsEngineManager:
         self._engine_factory = engine_factory
         self._data_storage = data_storage
         self._global_lock = asyncio.Lock()
-        self._model_locks: dict[str, asyncio.Lock] = {}
         self._cache = ExponentialDecayCache(
             capacity=cache_capacity,
             half_life_seconds=cache_half_life_seconds,
             on_evict=self._handle_cache_eviction,
         )
+        self._pending_warmups: dict[str, asyncio.Task[CachedTtsEngine]] = {}
         self._ref_counts: dict[str, int] = {}
         self._pending_eviction: dict[str, CachedTtsEngine] = {}
         self._dead_pool: list[tuple[str, CachedTtsEngine]] = []
@@ -209,56 +209,49 @@ class TtsEngineManager:
         if self._closed:
             raise RuntimeError("Engine manager is closed")
 
-        model_lock: asyncio.Lock | None = None
+        cached = self._cache.get(model_id)
+        if cached is not None:
+            return self._create_context(model_id, cached)
 
-        def create_context(cached_engine: CachedTtsEngine):
-            return TtsEngineContext(
-                model_id=model_id,
-                cached_engine=cached_engine,
-                inference_timeout=self._inference_timeout,
-                acquire_engine_ref=self._acquire_engine_ref,
-                release_engine_ref=self._release_engine_ref,
-            )
+        task = self._pending_warmups.get(model_id)
+        if task is None:
+            task = asyncio.create_task(self._warmup_and_cache(model_id))
+            self._pending_warmups[model_id] = task
 
-        async with self._global_lock:
-            cached = self._cache.get(model_id)
-            if cached is not None:
-                return create_context(cached)
+        cached = await asyncio.shield(task)
 
-            if model_id not in self._model_locks:
-                self._model_locks[model_id] = asyncio.Lock()
-            model_lock = self._model_locks[model_id]
+        if self._closed:
+            raise RuntimeError("Engine manager is closed")
 
+        return self._create_context(model_id, cached)
+
+    async def _warmup_and_cache(self, model_id: str) -> CachedTtsEngine:
         try:
-            async with model_lock:
-                if self._closed:
-                    raise RuntimeError("Engine manager is closed")
+            logger.debug("Model '{name}' not found in cache. Warming up...", name=model_id)
 
-                cached = self._cache.get(model_id)
-                if cached is not None:
-                    return create_context(cached)
+            model_info = self._data_storage.get_model_info(model_id)
+            if not model_info:
+                raise RuntimeError(f"Model '{model_id}' not found")
 
-                logger.debug("Model '{name}' not found in cache. Warming up...", name=model_id)
+            cached = await self._warmup_engine(model_info)
 
-                model_info = self._data_storage.get_model_info(model_id)
-                if not model_info:
-                    raise RuntimeError(f"Model '{model_id}' not found")
+            if self._closed:
+                await self._clear_engines([(model_info.id, cached)])
+                raise RuntimeError("ModelManager was closed during model warmup")
 
-                cached = await self._warmup_engine(model_info)
-
-                async with self._global_lock:
-                    if self._closed:
-                        self._dead_pool.append((model_id, cached))
-                        raise RuntimeError("ModelManager was closed during model warmup")
-
-                    self._cache.put(model_info.id, cached)
-
-                return create_context(cached)
-
+            self._cache.put(model_info.id, cached)
+            return cached
         finally:
-            async with self._global_lock:
-                if model_id in self._model_locks and not model_lock.locked():
-                    del self._model_locks[model_id]
+            self._pending_warmups.pop(model_id, None)
+
+    def _create_context(self, model_id: str, cached_engine: CachedTtsEngine):
+        return TtsEngineContext(
+            model_id=model_id,
+            cached_engine=cached_engine,
+            inference_timeout=self._inference_timeout,
+            acquire_engine_ref=self._acquire_engine_ref,
+            release_engine_ref=self._release_engine_ref,
+        )
 
     async def _warmup_engine(
         self, model_info: ModelInfo, warmup_voices: list[Voice] | None = None
@@ -426,7 +419,7 @@ class TtsEngineManager:
                     )
                     self._pending_eviction.clear()
 
-                self._model_locks.clear()
+                self._pending_warmups.clear()
 
                 if final_batch:
                     try:
