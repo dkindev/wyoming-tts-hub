@@ -11,7 +11,7 @@ from benchmark_sample import (
     real_time_factor,
 )
 from src.config import Settings
-from src.tts.data_storage import YamlDataStorage
+from src.tts.data_storage import InMemoryDataStorage
 from src.tts.middleware import ResolveLanguageMiddleware, SplitSentencesMiddleware
 from src.tts.models import PredefinedData
 from src.tts.preprocessing import TextSentencizerFactory
@@ -152,12 +152,11 @@ TWO_SENTENCES = "Hello there. This is a second sentence."
 
 def make_counting_stack():
     """One Model Info, a splitting middleware, a Sentence recorder, and a counting engine."""
-    storage = YamlDataStorage(
+    storage = InMemoryDataStorage(
         PredefinedData(
             models=[make_model_info(id=MODEL_ID, languages=["en"])],
             voices=[make_voice(voice_id=VOICE_ID, name="aidar", model=MODEL_ID)],
         ),
-        active_models=[MODEL_ID],
     )
     engine = CountingTtsEngine(FakeTtsEngine(make_model_info(id=MODEL_ID)))
     recorder = SentenceRecorder()

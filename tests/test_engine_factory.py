@@ -43,7 +43,7 @@ def make_settings(
     monkeypatch.setenv("TTS_SILERO__MODELS_YML_URL", registry_url)
     monkeypatch.setenv("TTS_SILERO__MODELS_YML_HASH", registry_hash)
 
-    return Settings(active_models=[MODEL_ID], _env_file=None)
+    return Settings(_env_file=None)
 
 
 def build_engine(tmp_path, monkeypatch, *, model=MODEL_ID, engine_type=EngineType.SILERO, **config):

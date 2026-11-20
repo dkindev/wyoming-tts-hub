@@ -123,12 +123,6 @@ max_concurrent_sentences_per_model: 2
 # Env: TTS_MAX_SENTENCE_CHARS
 max_sentence_chars: 140
 
-# Legacy path to the retired model data file. Models and Voices now live in the
-# `models` block above; this setting is no longer read by the server.
-# CLI: --data_yml_path
-# Env: TTS_DATA_YML_PATH
-data_yml_path: data/data.yml
-
 # Directory for cached model files.
 # CLI: --models_dir
 # Env: TTS_MODELS_DIR

@@ -222,14 +222,16 @@ models:
             "--active_models",
             "--warmup_models",
             "--warmup_voices",
+            "--data_yml_path",
         ],
     )
-    def test_the_retired_id_lists_have_no_cli_flag(self, monkeypatch, flag):
-        """A flag from the removed allowlist and warm-up lists names no setting."""
+    def test_the_retired_settings_have_no_cli_flag(self, monkeypatch, flag):
+        """A flag from the removed id lists or retired data-file path names no setting."""
         monkeypatch.setattr("sys.argv", ["prog", flag, "a"])
 
         settings = Settings()
         assert not hasattr(settings, flag.removeprefix("--"))
+        assert flag.removeprefix("--") not in Settings.model_fields
 
     def test_the_shipped_config_declares_the_served_models(self):
         """The config.yml that ships is itself the model/Voice source of truth."""
@@ -247,6 +249,7 @@ models:
         assert "active_models" not in config
         assert "warmup_models" not in config
         assert "warmup_voices" not in config
+        assert "data_yml_path" not in config
 
 
 class TestMaxVoicePrompts:

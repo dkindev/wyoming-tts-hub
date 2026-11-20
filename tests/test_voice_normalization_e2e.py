@@ -60,7 +60,7 @@ class TestE2EVoiceNormalizationLLM:
     """End-to-end: config.yml normalization -> factory returns OpenAiTextNormalizer."""
 
     def test_llm_voice_normalization_returns_openai_normalizer(self, tmp_path, mock_openai_client):
-        config_yml = tmp_path / "data.yml"
+        config_yml = tmp_path / "config.yml"
         config_yml.write_text(YAML_WITH_LLM_NORMALIZATION)
 
         models = yaml.safe_load(config_yml.read_text())["models"]
@@ -86,7 +86,7 @@ class TestE2EVoiceNormalizationDisabled:
     """End-to-end: normalization enabled:false -> factory returns None."""
 
     def test_disabled_normalization_returns_none(self, tmp_path, mock_openai_client):
-        config_yml = tmp_path / "data.yml"
+        config_yml = tmp_path / "config.yml"
         config_yml.write_text(YAML_WITH_DISABLED_NORMALIZATION)
 
         models = yaml.safe_load(config_yml.read_text())["models"]
@@ -111,7 +111,7 @@ class TestE2ENoVoiceNormalizationFallsThrough:
     """End-to-end: Voice without normalization -> falls back to system defaults."""
 
     def test_no_normalization_uses_system_default(self, tmp_path, mock_openai_client):
-        config_yml = tmp_path / "data.yml"
+        config_yml = tmp_path / "config.yml"
         config_yml.write_text(YAML_WITHOUT_NORMALIZATION)
 
         models = yaml.safe_load(config_yml.read_text())["models"]

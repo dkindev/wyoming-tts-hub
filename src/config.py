@@ -357,11 +357,6 @@ class Settings(BaseSettings):
     )
     """Maximum character count per text sentence for TTS processing."""
 
-    data_yml_path: str = Field(
-        default="data/data.yml",
-    )
-    """Local path to the voice/model mapping configuration file data.yml"""
-
     models_dir: str = Field(
         default="models",
         description="Directory holding cached model files, parent of each engine's own layout",

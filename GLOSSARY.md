@@ -30,13 +30,12 @@ _Avoid_: Neural network, PyTorch model
 The name a **Model Info** uses to fetch its artifact from its **TTS Engine**'s
 upstream source, which may differ from the Model Info's local `id`. An absent,
 null, empty, or whitespace-only value means the local `id` is used. Clients,
-`active_models`, `warmup_models`, logs, and operator-facing errors always use the
-local `id`.
+`enabled`, `warmup`, logs, and operator-facing errors always use the local `id`.
 _Avoid_: model id, remote id (when meaning the local identity)
 
 **Active Model Info**:
-A **Model Info** that the running instance serves, because it is named in the
-instance's `active_models` allowlist. No other switch selects what is served.
+A **Model Info** that the running instance serves, because its `enabled` flag is
+true (the default). No other switch selects what is served.
 _Avoid_: loaded model, warmed-up model
 
 ### Voices
@@ -68,7 +67,7 @@ _Avoid_: Prompt, clone prompt, voice embedding
 
 **Voice Prompt warm-up**:
 The pre-building of a **Voice**'s **Voice Prompt** at engine warm-up, before any
-request needs it, selected by naming the **Voice**'s id in `warmup_voices`. Only
+request needs it, selected by the **Voice**'s `warmup` flag. Only
 a **Voice** with **Reference Audio** has a **Voice Prompt** to warm, the warmed
 set is capped by `max_voice_prompts`, and a prompt build that fails is skipped
 without stopping warm-up.
@@ -148,9 +147,9 @@ _Avoid_: Audio pipeline, post-processing (alone)
   the **Model Info**
 - A cloning **TTS Engine** builds a **Voice Prompt** from a **Voice**'s
   **Reference Audio**
-- A **Voice** selected for **Voice Prompt warm-up** — by naming its id in
-  `warmup_voices` — has its **Voice Prompt** built when its engine warms; a
-  **Voice** without **Reference Audio** has no Voice Prompt to warm
+- A **Voice** selected for **Voice Prompt warm-up** — by its `warmup` flag —
+  has its **Voice Prompt** built when its engine warms; a **Voice** without
+  **Reference Audio** has no Voice Prompt to warm
 - A **Voice** has zero or more **VoiceNormalizations**; a **Prompt** is referenced
   by zero or more **VoiceNormalizations**. Both those references and server-wide
   normalization settings name a **Prompt** by id in the same `prompts` registry in
@@ -168,9 +167,9 @@ _Avoid_: Audio pipeline, post-processing (alone)
   the **Chunks** of those inside it and the **Frames** of those outside it
 - A **Frame** is a view over a slice of a **Chunk**, sized by the configured frame
   duration, produced by Audio Post-processing's final framing step
-- A **Model Info** is loaded on the first synthesis request for it, unless the
-  instance names it in `warmup_models` to be pre-warmed at startup; only an
-  **Active Model Info** can be warmed
+- A **Model Info** is loaded on the first synthesis request for it, unless its
+  `warmup` flag pre-warms it at startup; only an **Active Model Info** can be
+  warmed
 - Only the **Voices** of **Active Model Infos** are advertised over the Wyoming
   protocol, plus their per-**Model Info** **Languages**
 - A **Text Format** is chosen per request rather than advertised: the Wyoming

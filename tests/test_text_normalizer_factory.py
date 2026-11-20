@@ -10,7 +10,6 @@ from src.config import (
     PromptConfig,
     TextFormatNormalizationSettings,
 )
-from src.tts.data_storage import YamlDataStorage
 from src.tts.models import NormalizationType, TextFormat, VoiceNormalization
 from src.tts.preprocessing import (
     OpenAiTextNormalizer,
@@ -21,7 +20,6 @@ from src.tts.preprocessing import (
 )
 from tests.helpers import (
     FakeDataStorage,
-    make_merged_yaml,
     make_model_info,
     make_voice,
     storage_for_models,
@@ -566,21 +564,26 @@ class TestUnreachableNormalizationPrompts:
 
         assert unreachable_normalization_prompts(NormalizationSettings(), storage) == {}
 
-    def test_a_prompt_for_a_model_this_instance_does_not_serve_is_reported(self, tmp_path):
+    def test_a_prompt_for_a_model_this_instance_does_not_serve_is_reported(
+        self, tmp_path, monkeypatch
+    ):
         """The report is about what is served, so a staged prompt is still reported.
 
-        A Language can be declared by a Model Info the instance does not serve, which
-        leaves the prompt written but unselected until that Model Info is activated.
+        A Language can be declared by a disabled Model Info, which leaves the prompt
+        written but unselected until that Model Info is enabled.
         """
-
-        path = make_merged_yaml(
-            tmp_path,
+        monkeypatch.setenv("TTS_CONFIG_PATH", str(tmp_path / "absent-config.yml"))
+        storage = storage_for_models(
             {
                 "v5_6_ru": {"engine_type": "silero", "languages": ["ru"], "voices": []},
-                "v3_en": {"engine_type": "silero", "languages": ["en"], "voices": []},
-            },
+                "v3_en": {
+                    "engine_type": "silero",
+                    "languages": ["en"],
+                    "voices": [],
+                    "enabled": False,
+                },
+            }
         )
-        storage = YamlDataStorage(config_path_or_model=path, active_models=["v5_6_ru"])
         settings = NormalizationSettings(
             text=TextFormatNormalizationSettings(
                 prompts={"ru": "ru_text", "en": "en_text"},

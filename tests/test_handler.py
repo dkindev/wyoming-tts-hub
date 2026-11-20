@@ -16,7 +16,7 @@ from wyoming.tts import (
 
 from src import PROJECT_NAME, __metadata__
 from src.handler import TtsEngineHubEventHandler
-from src.tts.data_storage import YamlDataStorage
+from src.tts.data_storage import InMemoryDataStorage
 from src.tts.middleware import ResolveLanguageMiddleware
 from src.tts.models import ENGINE_REPO_URLS, EngineType, PredefinedData, TtsResult
 from tests.helpers import (
@@ -68,23 +68,20 @@ class NoSampleAxisTtsEngine(FakeTtsEngine):
         )
 
 
-def make_storage(*, active_models=(MODEL_ID,), languages=(LANGUAGE,), ssml_supported=False):
-    """Return storage over two Model Infos, serving only the Active Models' Voices."""
-    return YamlDataStorage(
+def make_storage(*, languages=(LANGUAGE,), ssml_supported=False):
+    """Return storage over one enabled Model Info and its Voices."""
+    return InMemoryDataStorage(
         PredefinedData(
             models=[
                 make_model_info(
                     id=MODEL_ID, languages=list(languages), ssml_supported=ssml_supported
                 ),
-                make_model_info(id=OTHER_MODEL_ID, languages=["en"]),
             ],
             voices=[
                 make_voice(voice_id=f"{MODEL_ID}-zebra", name="zebra", model=MODEL_ID),
                 make_voice(voice_id=f"{MODEL_ID}-aidar", name="aidar", model=MODEL_ID),
-                make_voice(voice_id=f"{OTHER_MODEL_ID}-en_0", name="en_0", model=OTHER_MODEL_ID),
             ],
         ),
-        active_models=list(active_models),
     )
 
 
@@ -198,7 +195,7 @@ class RecordingHandler:
 
 
 class TestDescribe:
-    """A Describe request is answered with one program advertising the Active Models' Voices."""
+    """A Describe request is answered with one program advertising the Model Infos' Voices."""
 
     async def test_answered_with_one_program_named_after_the_service(self):
         client = WyomingClient()
@@ -209,7 +206,7 @@ class TestDescribe:
         assert len(programs) == 1
         assert programs[0].name == SERVICE_NAME
 
-    async def test_advertises_only_active_models_voices_sorted_by_name(self):
+    async def test_advertises_voices_sorted_by_name(self):
         client = WyomingClient()
 
         events = await client.send(make_handler(client), Describe().event())
@@ -263,12 +260,11 @@ class TestDescribe:
         engine — which is exactly what was advertised before.
         """
         client = WyomingClient()
-        storage = YamlDataStorage(
+        storage = InMemoryDataStorage(
             PredefinedData(
                 models=[make_model_info(id=MODEL_ID, engine_type=engine_type, languages=["ru"])],
                 voices=[make_voice(voice_id=f"{MODEL_ID}-aidar", name="aidar", model=MODEL_ID)],
             ),
-            active_models=[MODEL_ID],
         )
 
         events = await client.send(make_handler(client, storage=storage), Describe().event())
@@ -280,7 +276,7 @@ class TestDescribe:
     async def test_two_engine_families_are_credited_differently(self):
         """The credit follows the Model Info the Voice belongs to, not the server's."""
         client = WyomingClient()
-        storage = YamlDataStorage(
+        storage = InMemoryDataStorage(
             PredefinedData(
                 models=[
                     make_model_info(id=MODEL_ID, engine_type=EngineType.SILERO, languages=["ru"]),
@@ -295,7 +291,6 @@ class TestDescribe:
                     ),
                 ],
             ),
-            active_models=[MODEL_ID, OTHER_MODEL_ID],
         )
 
         events = await client.send(make_handler(client, storage=storage), Describe().event())

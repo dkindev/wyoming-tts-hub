@@ -3,7 +3,7 @@ import asyncio
 import numpy as np
 import pytest
 
-from src.tts.data_storage import YamlDataStorage
+from src.tts.data_storage import InMemoryDataStorage
 from src.tts.middleware import (
     FramingMiddleware,
     ResolveLanguageMiddleware,
@@ -48,7 +48,7 @@ def make_storage(
     ssml_supported=False,
 ):
     """Return storage over one Model Info declaring `languages`, with one Voice on it."""
-    return YamlDataStorage(
+    return InMemoryDataStorage(
         PredefinedData(
             models=[
                 make_model_info(
@@ -60,7 +60,6 @@ def make_storage(
             ],
             voices=[make_voice(voice_id=voice_id, name="aidar", model=model_id)],
         ),
-        active_models=[model_id],
     )
 
 

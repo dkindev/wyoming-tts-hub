@@ -40,7 +40,7 @@ RUN set -eux; \
 	gosu nobody true
 
 COPY --from=builder /app/.venv /app/.venv
-COPY data/ ./data
+COPY data/voice_profiles/ ./data/voice_profiles
 COPY config.yml .
 COPY src/ ./src
 

@@ -135,13 +135,6 @@ def make_model_info(
     )
 
 
-def make_merged_yaml(tmp_path, models_data: dict) -> str:
-    """Write a merged-structure config YAML and return its path."""
-    config_yml = tmp_path / "config.yml"
-    config_yml.write_text(yaml.dump({"models": models_data}))
-    return str(config_yml)
-
-
 async def collect_hub_sentences(hub, text, voice_id, input_type=TextFormat.TEXT, language=None):
     """Collect all TtsResult chunks yielded by the Engine Hub's synthesize_pcm_chunks."""
     return [
@@ -377,8 +370,8 @@ class WyomingClient:
 class FakeDataStorage(DataStorage):
     """A DataStorage that returns exactly the Model Infos and Voices it is given.
 
-    Unlike YamlDataStorage it does not filter a Voice away when its Model Info is
-    absent, so Hub-side guards for that case can be exercised.
+    Unlike InMemoryDataStorage it does not filter a Voice away when its Model Info
+    is absent, so Hub-side guards for that case can be exercised.
     """
 
     def __init__(self, models=None, voices=None, voice_normalizations=None):
