@@ -45,7 +45,43 @@ class DataStorage(ABC):
         ...
 
 
+class InMemoryDataStorage(DataStorage):
+    """Indexes a supplied PredefinedData and answers every lookup from it."""
+
+    def __init__(self, data: PredefinedData):
+        self._models: dict[str, ModelInfo] = {
+            model_info.id: model_info for model_info in data.models
+        }
+        self._voices_by_id: dict[str, Voice] = {voice.id: voice for voice in data.voices}
+        self._voice_normalizations: dict[str, VoiceNormalization] = {
+            f"{vn.voice_id}__{vn.text_format.value}__{vn.language}": vn
+            for vn in (data.voice_normalizations or [])
+        }
+
+    def get_voices(self) -> list[Voice]:
+        return list(self._voices_by_id.values())
+
+    def get_voice(self, voice_id: str) -> Voice | None:
+        return self._voices_by_id.get(voice_id)
+
+    def get_model_info(self, model_id: str) -> ModelInfo | None:
+        return self._models.get(model_id)
+
+    def get_model_infos(self) -> list[ModelInfo]:
+        return list(self._models.values())
+
+    def get_voice_normalization(
+        self, voice_id: str, text_format: TextFormat, language: str
+    ) -> VoiceNormalization | None:
+        return self._voice_normalizations.get(f"{voice_id}__{text_format.value}__{language}")
+
+    def get_voice_normalizations(self) -> list[VoiceNormalization]:
+        return list(self._voice_normalizations.values())
+
+
 class YamlDataStorage(DataStorage):
+    """Loads model data from a YAML file and delegates indexing to InMemoryDataStorage."""
+
     def __init__(
         self,
         config_path_or_model: str | Path | PredefinedData,
@@ -76,18 +112,7 @@ class YamlDataStorage(DataStorage):
         if loaded_from_file:
             config_model = self._derive_warmup(config_model, warmup_models, warmup_voices)
 
-        self._models: dict[str, ModelInfo] = {
-            model_info.id: model_info for model_info in config_model.models
-        }
-        self._voices_by_id: dict[str, Voice] = {v.id: v for v in config_model.voices}
-        self._voice_normalizations: dict[str, VoiceNormalization] = (
-            {
-                f"{vn.voice_id}__{vn.text_format.value}__{vn.language}": vn
-                for vn in config_model.voice_normalizations
-            }
-            if config_model.voice_normalizations
-            else {}
-        )
+        self._storage = InMemoryDataStorage(config_model)
 
     def _load_config_model(self, config_path: str | Path) -> PredefinedData:
         config_path = str(config_path).strip()
@@ -410,21 +435,21 @@ class YamlDataStorage(DataStorage):
         )
 
     def get_voices(self) -> list[Voice]:
-        return list(self._voices_by_id.values())
+        return self._storage.get_voices()
 
     def get_voice(self, voice_id: str) -> Voice | None:
-        return self._voices_by_id.get(voice_id)
+        return self._storage.get_voice(voice_id)
 
     def get_model_info(self, model_id: str) -> ModelInfo | None:
-        return self._models.get(model_id)
+        return self._storage.get_model_info(model_id)
 
     def get_model_infos(self) -> list[ModelInfo]:
-        return list(self._models.values())
+        return self._storage.get_model_infos()
 
     def get_voice_normalization(
         self, voice_id: str, text_format: TextFormat, language: str
     ) -> VoiceNormalization | None:
-        return self._voice_normalizations.get(f"{voice_id}__{text_format.value}__{language}")
+        return self._storage.get_voice_normalization(voice_id, text_format, language)
 
     def get_voice_normalizations(self) -> list[VoiceNormalization]:
-        return list(self._voice_normalizations.values())
+        return self._storage.get_voice_normalizations()

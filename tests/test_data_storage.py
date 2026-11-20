@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from src.tts.data_storage import YamlDataStorage
+from src.tts.data_storage import InMemoryDataStorage, YamlDataStorage
 from src.tts.models import (
     EngineType,
     ModelInfo,
@@ -12,6 +12,7 @@ from src.tts.models import (
     PredefinedData,
     TextFormat,
     Voice,
+    VoiceNormalization,
 )
 from tests.helpers import make_model_info, make_voice
 
@@ -1708,3 +1709,52 @@ models:
         assert override.type.value == "openai"
         assert override.enabled is True
         assert override.prompt_id == "ru_text"
+
+
+class TestInMemoryDataStorage:
+    """Every lookup is answered from the supplied PredefinedData, without a file."""
+
+    @staticmethod
+    def make_data() -> PredefinedData:
+        return PredefinedData(
+            models=[make_model_info(id="v5_6_ru"), make_model_info(id="v3_en")],
+            voices=[
+                Voice(id="v5_6_ru-aidar", name="aidar", speaker="aidar", model_id="v5_6_ru"),
+                Voice(id="v3_en-en_0", name="en_0", speaker="en_0", model_id="v3_en"),
+            ],
+            voice_normalizations=[
+                VoiceNormalization(
+                    voice_id="v5_6_ru-aidar",
+                    text_format=TextFormat.TEXT,
+                    language="ru",
+                    type=NormalizationType.SIMPLE,
+                    enabled=True,
+                ),
+            ],
+        )
+
+    def test_indexes_models_and_voices_from_supplied_data(self):
+        storage = InMemoryDataStorage(self.make_data())
+
+        assert {m.id for m in storage.get_model_infos()} == {"v5_6_ru", "v3_en"}
+        assert storage.get_model_info("v5_6_ru") is not None
+        assert storage.get_model_info("ghost") is None
+
+        assert {v.id for v in storage.get_voices()} == {"v5_6_ru-aidar", "v3_en-en_0"}
+        assert storage.get_voice("v5_6_ru-aidar") is not None
+        assert storage.get_voice("ghost") is None
+
+    def test_indexes_voice_normalizations_from_supplied_data(self):
+        storage = InMemoryDataStorage(self.make_data())
+
+        normalization = storage.get_voice_normalization("v5_6_ru-aidar", TextFormat.TEXT, "ru")
+        assert normalization is not None
+        assert normalization.type is NormalizationType.SIMPLE
+        assert storage.get_voice_normalization("v5_6_ru-aidar", TextFormat.SSML, "ru") is None
+        assert storage.get_voice_normalizations() == [normalization]
+
+    def test_absent_normalizations_index_as_empty(self):
+        storage = InMemoryDataStorage(PredefinedData(models=[], voices=[]))
+
+        assert storage.get_voice_normalization("ghost", TextFormat.TEXT, "ru") is None
+        assert storage.get_voice_normalizations() == []
