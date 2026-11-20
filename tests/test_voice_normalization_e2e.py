@@ -1,12 +1,17 @@
-from src.config import NormalizationSettings, PromptConfig, TextFormatNormalizationSettings
-from src.tts.data_storage import YamlDataStorage
+import yaml
+
+from src.config import (
+    NormalizationSettings,
+    PromptConfig,
+    TextFormatNormalizationSettings,
+)
 from src.tts.models import TextFormat
 from src.tts.preprocessing import (
     OpenAiTextNormalizer,
     PlainTextNormalizer,
     TextNormalizerFactory,
 )
-from tests.helpers import make_voice
+from tests.helpers import make_voice, storage_for_models
 
 # The prompt registry the Voice's prompt_id resolves against, as config.yml holds it.
 REGISTRY = {"ru_text": PromptConfig(text="Normalize Russian text", model="qwen3.5:4b")}
@@ -52,13 +57,14 @@ models:
 
 
 class TestE2EVoiceNormalizationLLM:
-    """End-to-end: YAML with LLM normalization -> factory returns OpenAiTextNormalizer."""
+    """End-to-end: config.yml normalization -> factory returns OpenAiTextNormalizer."""
 
     def test_llm_voice_normalization_returns_openai_normalizer(self, tmp_path, mock_openai_client):
         config_yml = tmp_path / "data.yml"
         config_yml.write_text(YAML_WITH_LLM_NORMALIZATION)
 
-        storage = YamlDataStorage(str(config_yml))
+        models = yaml.safe_load(config_yml.read_text())["models"]
+        storage = storage_for_models(models)
         factory = TextNormalizerFactory(
             openai_client=mock_openai_client,
             settings=NormalizationSettings(),
@@ -77,13 +83,14 @@ class TestE2EVoiceNormalizationLLM:
 
 
 class TestE2EVoiceNormalizationDisabled:
-    """End-to-end: YAML with enabled:false -> factory returns None."""
+    """End-to-end: normalization enabled:false -> factory returns None."""
 
     def test_disabled_normalization_returns_none(self, tmp_path, mock_openai_client):
         config_yml = tmp_path / "data.yml"
         config_yml.write_text(YAML_WITH_DISABLED_NORMALIZATION)
 
-        storage = YamlDataStorage(str(config_yml))
+        models = yaml.safe_load(config_yml.read_text())["models"]
+        storage = storage_for_models(models)
         factory = TextNormalizerFactory(
             openai_client=mock_openai_client,
             settings=NormalizationSettings(),
@@ -101,13 +108,14 @@ class TestE2EVoiceNormalizationDisabled:
 
 
 class TestE2ENoVoiceNormalizationFallsThrough:
-    """End-to-end: voice without normalization -> falls back to system defaults."""
+    """End-to-end: Voice without normalization -> falls back to system defaults."""
 
     def test_no_normalization_uses_system_default(self, tmp_path, mock_openai_client):
         config_yml = tmp_path / "data.yml"
         config_yml.write_text(YAML_WITHOUT_NORMALIZATION)
 
-        storage = YamlDataStorage(str(config_yml))
+        models = yaml.safe_load(config_yml.read_text())["models"]
+        storage = storage_for_models(models)
         settings = NormalizationSettings(
             text=TextFormatNormalizationSettings(enabled=True),
         )

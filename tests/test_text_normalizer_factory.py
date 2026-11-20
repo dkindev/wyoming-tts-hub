@@ -19,7 +19,13 @@ from src.tts.preprocessing import (
     TextNormalizerFactory,
     unreachable_normalization_prompts,
 )
-from tests.helpers import FakeDataStorage, make_merged_yaml, make_model_info, make_voice
+from tests.helpers import (
+    FakeDataStorage,
+    make_merged_yaml,
+    make_model_info,
+    make_voice,
+    storage_for_models,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 """The checkout the shipped configuration files live in."""
@@ -585,11 +591,9 @@ class TestUnreachableNormalizationPrompts:
 
     def test_the_shipped_configuration_has_no_unreachable_prompt(self):
         """The configuration the project ships would start without a warning."""
-        storage = YamlDataStorage(
-            config_path_or_model=str(REPO_ROOT / "data" / "data.yml"),
-            active_models=shipped_config()["active_models"],
-        )
-        normalization = shipped_config()["normalization"]
+        config = shipped_config()
+        storage = storage_for_models(config["models"])
+        normalization = config["normalization"]
 
         assert (
             unreachable_normalization_prompts(

@@ -142,8 +142,8 @@ class TestValidatePromptReferences:
     """A reference to a prompt id the registry does not declare fails startup.
 
     Both homes of a reference are checked in one pass — the server-wide
-    normalization settings in config.yml and a Voice's normalization in data.yml —
-    so one error names every offender rather than failing at the first: an operator
+    normalization settings and a Voice's normalization, both in config.yml — so
+    one error names every offender rather than failing at the first: an operator
     fixing a typo should see all of them at once.
     """
 
@@ -230,26 +230,21 @@ FREE_PORT_WAIT = 30.0
 
 
 def write_server_files(directory: Path, port: int) -> Path:
-    """Write a config and data file that start a server without touching the network.
+    """Write a config that starts a server without touching the network.
 
     No Model Info asks to be warmed up, so booting loads no engine and downloads
     nothing — the boot under test is the command, not the model.
     """
-    data_yml = directory / "data.yml"
-    data_yml.write_text(
+    config_yml = directory / "config.yml"
+    config_yml.write_text(
         "models:\n"
         "  v5_6_ru:\n"
         "    engine_type: silero\n"
         "    languages: [ru]\n"
         "    voices:\n"
         "      - name: aidar\n"
-    )
-    config_yml = directory / "config.yml"
-    config_yml.write_text(
-        f"active_models: [v5_6_ru]\n"
         f"uri: tcp://127.0.0.1:{port}\n"
         f'zeroconf: ""\n'
-        f"data_yml_path: {data_yml}\n"
         f"models_dir: {directory / 'models'}\n"
     )
     return config_yml

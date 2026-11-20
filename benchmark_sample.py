@@ -29,10 +29,10 @@ from wyoming.error import Error
 from wyoming.server import AsyncServer, AsyncTcpServer
 from wyoming.tts import Synthesize, SynthesizeVoice
 
-from src.config import Settings, get_settings
+from src.config import Settings, get_settings, models_to_predefined_data
 from src.handler import TtsEngineHubEventHandler
 from src.main import create_openai_client, setup_backend
-from src.tts.data_storage import YamlDataStorage
+from src.tts.data_storage import InMemoryDataStorage
 from src.tts.engine import TtsEngine
 from src.tts.engine_factory import TtsEngineFactory
 from src.tts.engine_hub import TtsEngineHub
@@ -297,9 +297,7 @@ class BenchmarkStack:
         self.engines = InstrumentedTtsEngineFactory(settings=settings)
         self.normalization_client = create_openai_client(settings.normalization.openai)
 
-        self.data_storage = YamlDataStorage(
-            config_path_or_model=settings.data_yml_path, active_models=settings.active_models
-        )
+        self.data_storage = InMemoryDataStorage(models_to_predefined_data(settings.models))
         self.engine_manager = TtsEngineManager(
             backendType=settings.backend_type,
             cache_half_life_seconds=settings.cache_half_life,

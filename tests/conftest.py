@@ -33,9 +33,10 @@ def hermetic_environment(tmp_path, monkeypatch):
     is an input. A test that wants a setting from the environment still sets it,
     after this fixture runs.
 
-    The per-test config carries only an `active_models` allowlist, so the default
-    settings serve one model rather than nothing. A test that exercises the YAML
-    source points `--config` at its own file and therefore ignores this one.
+    The per-test config is empty: Models and Voices live in that file when a test
+    wants them, and a test that exercises the YAML source points `--config` at its
+    own file. Leaving the block out here keeps `Settings(models=...)` available to
+    tests without a file source winning over it.
 
     The dotenv source is switched off outright rather than merely outvoted: outvoting
     it means every test has to set whatever it expects to win, which is how a local
@@ -48,7 +49,7 @@ def hermetic_environment(tmp_path, monkeypatch):
     monkeypatch.setitem(Settings.model_config, "env_file", None)
 
     config_path = tmp_path / "config.yml"
-    config_path.write_text("active_models: [test_model]\n")
+    config_path.write_text("")
 
     monkeypatch.setenv(f"{SERVER_ENV_PREFIX}CONFIG_PATH", str(config_path))
     monkeypatch.chdir(tmp_path)

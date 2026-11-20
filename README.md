@@ -40,7 +40,7 @@ not supported. The OpenAI-compatible family is declared but not implemented.
    The server listens on `tcp://127.0.0.1:10200` by default.
 
    The command can be run from anywhere. The configuration it reads is found relative
-   to where you run it, though — `data/data.yml` and `models/` both resolve against
+   to where you run it, though — `config.yml` and `models/` both resolve against
    the working directory — so from somewhere else, point it at a configuration file:
 
    ```bash
@@ -79,8 +79,8 @@ What a client sees when it connects:
   speaking as `aidar` is offered as `silero_ru-aidar`.
 - **Languages** come from the Model Info, not the Voice. Every Voice of a Model
   Info is advertised with that Model Info's declared Languages.
-- **Only Active Model Infos are offered** — a Model Info that is not listed in
-  `active_models` contributes no Voices at all.
+- **Only enabled Model Infos are offered** — a Model Info declared with
+  `enabled: false` contributes no Voices at all.
 - **Discovery** is advertised over zeroconf as `wyoming-tts-hub`. Set `zeroconf`
   to an empty string to turn it off.
 - **Errors** reach the client in full when `env_type` is `development`, and as a
@@ -91,8 +91,8 @@ What a client sees when it connects:
 
 Configuration is resolved with the following priority (highest first):
 
-1. **CLI arguments** — `--uri`, `--torch_device`, `--frame_duration`, etc. The `silero`,
-   `normalization` and `prompts` sections generate no CLI flags.
+1. **CLI arguments** — `--uri`, `--torch_device`, `--frame_duration`, etc. The `models`,
+   `silero`, `normalization` and `prompts` sections generate no CLI flags.
 2. **Environment variables** — `TTS_URI`, `TTS_TORCH__DEVICE`, `TTS_SILERO__SAMPLE_RATE`, etc.
 3. **config.yml** — YAML file at the project root
 4. **Defaults** — Default values in code
@@ -101,7 +101,10 @@ See `config.yml` for full configuration reference with all fields, CLI argument 
 
 ## Voice and Model Configuration
 
-Voice and model mappings are defined in `data/data.yml`. The file has one top-level section: `models`.
+Models and Voices are declared in one place: the top-level `models:` block of
+`config.yml`. The server reads no second data file, and an absent block serves
+nothing. Like `prompts`, this block is config.yml-only — it generates no CLI flag
+and has no environment setting.
 
 ### Models
 
@@ -112,6 +115,8 @@ models:
     languages: [ru]
     ssml_supported: true
     upstream_id: v5_6_ru
+    enabled: true
+    warmup: true
     voices:
       - name: aidar
       - name: eugene
@@ -136,6 +141,8 @@ Each key under `models:` (e.g. `silero_ru`) is the model's id, and names a **Mod
 |-------|----------|---------|-------------|
 | `engine_type` | Yes | — | Which TTS Engine family builds it: `silero`, `qwen3`, `openai` |
 | `languages` | Yes | — | Non-empty list of language codes it can speak, e.g. `[ru]`. A request carrying any other language is refused |
+| `enabled` | No | `true` | Whether this Model Info is served at all; `false` contributes no Voices, Languages, engine load or download |
+| `warmup` | No | `false` | Whether an enabled Model Info is preloaded at startup rather than on first use |
 | `ssml_supported` | No | `false` | `true` when it accepts SSML. An SSML request against `false` is refused |
 | `language_auto_detected` | No | `false` | `true` when it may be asked to synthesize without a language |
 | `hash_prefix` | No | — | SHA-256 prefix checked against the downloaded Silero model files |
@@ -143,39 +150,23 @@ Each key under `models:` (e.g. `silero_ru`) is the model's id, and names a **Mod
 | `upstream_id` | No | the model's id | Artifact to fetch when it differs from the id clients use. Qwen3-TTS fetches this checkpoint repository and caches it under this name; Silero resolves this `models.yml` registry entry and stores it as `<upstream id>.pt` |
 | `voices` | No | none | The voices this model speaks with |
 
-A model is served only when it is listed in `active_models` in `config.yml`. That
-list is the sole switch: a model left out of it is not served, and neither are its
-voices. An absent or empty `active_models` serves nothing.
+A Model Info is served when its `enabled` field is true, which is the default.
+Setting `enabled: false` removes the Model Info and all its Voices from discovery:
+no Voice is advertised, none of its Languages are advertised, no engine is built
+for it and nothing is downloaded. The entry stays in the file, so a checkpoint can
+be staged without being fetched on a fresh boot. Set `enabled: true` when you want
+to serve it.
 
-`warmup_models` in `config.yml` lists the Model Infos to preload at startup, up to
-`max_models`; every other served model loads on the first request for it. An id
-must also be in `active_models` to be warmed: a declared but inactive id is
-skipped with a warning, and an id that names no declared Model Info fails startup.
-
-`warmup_voices` in `config.yml` lists Voice ids in `<model id>-<voice name>` form
-to pre-build Voice Prompts for at startup, up to max_voice_prompts, so the first
-request for a warmed voice skips the prompt build. An id must name a declared
-Voice of a served model: an unknown id fails startup naming every offender, and
-an id whose Model Info is not in `active_models` is skipped with a warning. Only
-a Voice with Reference Audio — a Qwen3-TTS Base voice — has a Voice Prompt to
-build: engines that build none, such as Silero, ignore warm-up voices, and a
-warm-up id on a Voice with a Speaker instead of Reference Audio fails its prompt
-build and is skipped with a warning.
-For example, once `qwen3_base` is active, its documented clone voice is warmed
-with `warmup_voices: [qwen3_base-bandit]`. `warmup_voices` is empty by default.
-
-`max_voice_prompts` (default 8) is the maximum number of Voice Prompts to cache
-in memory. The least recently used Voice Prompt is evicted when limit reached,
-and the same cap bounds warm-up: no more `warmup_voices` are warmed than the
-cache can keep, the excess are skipped with a warning, and a prompt build that
-fails is skipped with a warning without stopping startup.
+`warmup: true` (default `false`) preloads an enabled Model Info at startup, up to
+`max_models`; every other served model loads on the first request for it. Only an
+enabled Model Info can be warmed.
 
 #### TTS Engine families
 
 `engine_type` names the TTS Engine family that builds the model. `silero` and
 `qwen3` are implemented on the `torch` backend. A model written as `openai` is
 read and served like any other, and then fails when its engine would be built —
-at startup for a model listed in `warmup_models`, otherwise on the first request
+at startup for a model declared `warmup: true`, otherwise on the first request
 for it — with an error naming the family and the backend.
 
 #### Silero
@@ -189,8 +180,8 @@ checkpoint as `<models_dir>/silero/<section>/<upstream id>.pt`. The Model Info
 The registry entry and the stored file are named by the Model Info's **Upstream
 Id**: `upstream_id` when it names an artifact, and otherwise the Model Info's
 local `id`; an absent, null, empty, or whitespace-only `upstream_id` all mean the
-same fallback. The local `id` remains the identity clients, `active_models`,
-`warmup_models`, logs, and operator-facing errors use.
+same fallback. The local `id` remains the identity clients, `enabled`, `warmup`, logs,
+and operator-facing errors use.
 
 #### Qwen3-TTS
 
@@ -218,8 +209,7 @@ its upstream artifact `Qwen/Qwen3-TTS-12Hz-1.7B-Base` and caches it at
 boots. The Upstream Id is `upstream_id` when it names an artifact, and otherwise
 falls back to the Model Info's local `id`; an absent, null, empty, or
 whitespace-only `upstream_id` all mean the same fallback. The local `id` remains
-the identity clients, `active_models`, `warmup_models`, logs, and operator-facing
-errors use. Set `revision` on the Model Info to fetch a named commit or tag
+the identity clients, `enabled`, `warmup`, logs, and operator-facing errors use. Set `revision` on the Model Info to fetch a named commit or tag
 instead of following upstream. This is separate from `hash_prefix`, which applies
 to Silero checkpoints and verifies the bytes of a downloaded file locally.
 
@@ -232,10 +222,10 @@ a client may omit the Language, declare `language_auto_detected: true`; with any
 other Language those Speakers speak that Language in their own timbre.
 
 This example declares one model of each family; the same entries ship in
-`data/data.yml`. Replace `data/voice_profiles/bandit.mp3` with a clip of the voice
-you want to clone. Neither model is downloaded until its id is added to
-`active_models` in `config.yml` (or `TTS_ACTIVE_MODELS`); it is then fetched on
-first use, or at startup when also listed in `warmup_models`.
+`config.yml`, with `enabled: false` on both. Replace
+`data/voice_profiles/bandit.mp3` with a clip of the voice you want to clone.
+Neither model is downloaded while it is disabled; set `enabled: true` to serve
+one, fetched on first use, or at startup when it also declares `warmup: true`.
 
 ```yaml
 models:
@@ -261,18 +251,16 @@ models:
 
 #### Adding a new model
 
-1. Add an entry under `models:` in `data/data.yml` with its `engine_type` and a
-   non-empty `languages` list.
-2. Add its `voices` under that entry.
-3. Add the model's id to `active_models` in `config.yml`, or it will not be served.
-4. Optionally add its id to `warmup_models` too, to preload it at startup rather
-   than on the first request.
+Add an entry under `models:` in `config.yml` with its `engine_type` and a non-empty
+`languages` list, then its `voices` beneath it. A new entry is enabled and cold by
+default. Set `warmup: true` on the Model Info, or on a Voice, only when you want it
+warmed at startup.
 
 #### Disabling a model
 
-Remove the model's id from `active_models` in `config.yml`. The model and its
-voices are excluded from discovery. If it is also listed in `warmup_models`,
-remove it there too; an inactive warmup id is skipped with a warning.
+Set `enabled: false` on the Model Info in `config.yml`. The model and its Voices
+are excluded from discovery, and its checkpoint is not fetched. Set it back to
+`true` — or remove the flag, since that is the default — to serve it again.
 
 ### Voices
 
@@ -285,12 +273,27 @@ Each voice entry has the following fields:
 | `ref_audio` | No | — | Reference Audio for a Qwen3-TTS Base Voice — a local path or URL. Synthesis fails without it |
 | `ref_text` | No | — | The words spoken in the Reference Audio. Without it, cloning uses the speaker embedding alone and quality is reduced |
 | `instruct` | No | — | Instruction for a Qwen3-TTS CustomVoice Voice. Ignored with a warning by the 0.6B CustomVoice checkpoint |
+| `warmup` | No | `false` | Pre-build this Voice's Voice Prompt when its Model Info warms |
 
 A voice is identified by its computed ID: `<model id>-<voice name>` (e.g. `silero_ru-aidar`).
+An absent `speaker` defaults to the voice name.
+
+A Voice's `warmup: true` (the default is `false`) pre-builds its Voice Prompt at
+engine warm-up, so the first request for that Voice skips the prompt build. Only a
+Voice with Reference Audio — a Qwen3-TTS Base voice — has a Voice Prompt to build:
+engines that build none, such as Silero, ignore warm-up Voices. A flagged Voice
+whose Model Info is cold is built on first use like any other Voice.
+
+`max_voice_prompts` (default 8) is the maximum number of Voice Prompts to cache
+in memory. The least recently used Voice Prompt is evicted when limit reached,
+and the same cap bounds warm-up: no more flagged Voices are warmed than the cache
+can keep, the excess are skipped with a warning, and a prompt build that fails is
+skipped with a warning without stopping startup.
 
 #### Adding or renaming voices
 
-Add or edit entries under `models.<model id>.voices` in `data/data.yml`. Set `speaker` to the engine's native speaker name only if it differs from the voice name.
+Add or edit entries under `models.<model id>.voices` in `config.yml`. Set `speaker`
+to the engine's native speaker name only if it differs from the voice name.
 
 #### Voice normalization
 
@@ -299,7 +302,7 @@ by language and then by text format. Override the normalization type, disable it
 reference a custom LLM prompt by its id in the `prompts` registry in `config.yml`.
 
 ```yaml
-# data/data.yml
+# config.yml
 models:
   silero_ru:
     engine_type: silero
@@ -351,8 +354,8 @@ Two places reference a prompt id from that one registry:
 - **Server-wide** — `normalization.text.prompts.<language>` (and the `ssml` equivalent)
   in `config.yml` maps a Language to a prompt id, so every request for that Language
   normalizes with it.
-- **Per Voice** — `normalization.<language>.text.prompt_id` in `data/data.yml` maps a
-  Voice's override to a prompt id. A Voice's reference takes precedence over the
+- **Per Voice** — `normalization.<language>.text.prompt_id` on a Voice in the
+  `models` block of `config.yml` maps its override to a prompt id. A Voice's reference takes precedence over the
   Language-level one for that request.
 
 A reference naming an id the registry does not declare — from either home — fails startup

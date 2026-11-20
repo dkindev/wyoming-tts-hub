@@ -4,13 +4,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from src.tts.data_storage import YamlDataStorage
+from src.config import Settings
+from src.tts.data_storage import InMemoryDataStorage
 from src.tts.models import EngineType, ModelInfo, NormalizationType, TextFormat, Voice
+from tests.helpers import storage_for_models
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 README = REPO_ROOT / "README.md"
 DOCKERFILE = REPO_ROOT / "Dockerfile"
-DATA_YML = REPO_ROOT / "data" / "data.yml"
 CONFIG_YML = REPO_ROOT / "config.yml"
 GLOSSARY = REPO_ROOT / "GLOSSARY.md"
 
@@ -95,18 +96,27 @@ def qwen_models_example() -> str:
     return next(e for e in yaml_examples(README.read_text()) if "engine_type: qwen3" in e)
 
 
-def load_example(tmp_path: Path, example: str, index: int) -> YamlDataStorage:
-    """Load a documented example the way the server loads the data file."""
-    written = yaml.safe_load(example)
-    model_ids = list(written.get("models", {}))
-
+def load_example(monkeypatch, tmp_path: Path, example: str, index: int) -> InMemoryDataStorage:
+    """Load a documented example the way the server loads config.yml."""
     path = tmp_path / f"readme-example-{index}.yml"
     path.write_text(example)
+    monkeypatch.setenv("TTS_CONFIG_PATH", str(path))
 
-    return YamlDataStorage(config_path_or_model=path, active_models=model_ids)
+    settings = Settings()
+    return storage_for_models(settings.models)
 
 
-def assert_qwen_families(storage: YamlDataStorage) -> None:
+def shipped_models() -> dict:
+    """The `models` block of the config.yml that ships."""
+    return yaml.safe_load(CONFIG_YML.read_text())["models"]
+
+
+def shipped_storage() -> InMemoryDataStorage:
+    """The Models and Voices a fresh boot of the shipped config serves."""
+    return storage_for_models(shipped_models())
+
+
+def assert_qwen_families(storage: InMemoryDataStorage) -> None:
     """Both Qwen3-TTS families load under their local ids with their upstream artifacts."""
     base = storage.get_model_info(QWEN_BASE_MODEL)
     assert base is not None and base.engine_type is EngineType.QWEN3
@@ -122,14 +132,9 @@ def assert_qwen_families(storage: YamlDataStorage) -> None:
     assert custom_voice.instruct
 
 
-def shipped_active_models() -> list[str]:
-    """The model ids the shipped config actually activates."""
-    return list(yaml.safe_load(CONFIG_YML.read_text())["active_models"])
-
-
 def declared_model_ids() -> list[str]:
-    """Every model id the shipped data file declares."""
-    return list(yaml.safe_load(DATA_YML.read_text())["models"])
+    """Every model id the shipped config declares."""
+    return list(shipped_models())
 
 
 class TestEveryExampleLoads:
@@ -138,7 +143,7 @@ class TestEveryExampleLoads:
         assert len(yaml_examples(README.read_text())) >= 2
 
     @pytest.mark.parametrize("index", range(len(yaml_examples(README.read_text()))))
-    def test_an_example_written_as_shown_loads(self, tmp_path, index):
+    def test_an_example_written_as_shown_loads(self, monkeypatch, tmp_path, index):
         """An example the reader copies must survive being read as written.
 
         A shape the server does not read is dropped in silence, so the only way a reader
@@ -146,7 +151,7 @@ class TestEveryExampleLoads:
         """
         example = yaml_examples(README.read_text())[index]
 
-        storage = load_example(tmp_path, example, index)
+        storage = load_example(monkeypatch, tmp_path, example, index)
 
         assert storage.get_voices() or not yaml.safe_load(example).get(
             "models"
@@ -154,11 +159,11 @@ class TestEveryExampleLoads:
 
 
 class TestWhatTheExamplesDeclare:
-    def test_the_models_and_voices_come_back_as_written(self, tmp_path):
+    def test_the_models_and_voices_come_back_as_written(self, monkeypatch, tmp_path):
         """Every model and voice in the main example is served under the id the code derives."""
         example = main_models_example()
         written = yaml.safe_load(example).get("models", {})
-        storage = load_example(tmp_path, example, 0)
+        storage = load_example(monkeypatch, tmp_path, example, 0)
 
         for model_id, model_data in written.items():
             model_info = storage.get_model_info(model_id)
@@ -170,16 +175,16 @@ class TestWhatTheExamplesDeclare:
                 assert voice is not None, f"{model_id}-{voice_data['name']} was dropped"
                 assert voice.name == voice_data["name"]
 
-    def test_a_voice_id_is_the_model_id_and_the_voice_name(self, tmp_path):
+    def test_a_voice_id_is_the_model_id_and_the_voice_name(self, monkeypatch, tmp_path):
         """The id a reader is told to expect is the one the code derives."""
-        storage = load_example(tmp_path, main_models_example(), 0)
+        storage = load_example(monkeypatch, tmp_path, main_models_example(), 0)
 
         for voice in storage.get_voices():
             assert voice.id == f"{voice.model_id}-{voice.name}"
 
-    def test_the_documented_silero_ids_map_to_their_upstream_artifacts(self, tmp_path):
+    def test_the_documented_silero_ids_map_to_their_upstream_artifacts(self, monkeypatch, tmp_path):
         """Each local id is served as itself while its checkpoint keeps its upstream name."""
-        storage = load_example(tmp_path, main_models_example(), 0)
+        storage = load_example(monkeypatch, tmp_path, main_models_example(), 0)
 
         for model_id, upstream_id in SILERO_UPSTREAM_IDS.items():
             model_info = storage.get_model_info(model_id)
@@ -191,11 +196,11 @@ class TestWhatTheExamplesDeclare:
         assert f"`{VOICE_ID_FORM}`" in README.read_text()
         assert "ru_RU-silero_ru-aidar" not in README.read_text()
 
-    def test_a_voice_normalization_example_is_read_as_written(self, tmp_path):
+    def test_a_voice_normalization_example_is_read_as_written(self, monkeypatch, tmp_path):
         """An override is read for the Voice, Language and Text Format it names."""
         example = normalization_example()
         written = yaml.safe_load(example)["models"][SILERO_RU_MODEL]["voices"][0]["normalization"]
-        storage = load_example(tmp_path, example, 1)
+        storage = load_example(monkeypatch, tmp_path, example, 1)
 
         for language, formats in written.items():
             for text_format, declared in formats.items():
@@ -294,13 +299,15 @@ class TestQwenDocumentation:
         assert "**Base**" in section
         assert "**CustomVoice**" in section
 
-    def test_the_example_declares_a_base_clone_and_a_custom_voice_speaker(self, tmp_path):
+    def test_the_example_declares_a_base_clone_and_a_custom_voice_speaker(
+        self, monkeypatch, tmp_path
+    ):
         """The families survive loading with the fields each needs from a Voice."""
-        assert_qwen_families(load_example(tmp_path, qwen_models_example(), 0))
+        assert_qwen_families(load_example(monkeypatch, tmp_path, qwen_models_example(), 0))
 
-    def test_the_example_shows_an_optional_revision_pin(self, tmp_path):
+    def test_the_example_shows_an_optional_revision_pin(self, monkeypatch, tmp_path):
         """A declared revision reaches the Model Info, and the field is documented."""
-        storage = load_example(tmp_path, qwen_models_example(), 0)
+        storage = load_example(monkeypatch, tmp_path, qwen_models_example(), 0)
 
         base = storage.get_model_info(QWEN_BASE_MODEL)
 
@@ -321,7 +328,7 @@ class TestQwenDocumentation:
         assert "upstream_id" in documented_fields("Models")
         assert "**Upstream Id**" in readme
         assert "falls back to the Model Info's local `id`" in readme
-        assert "`active_models`, `warmup_models`, logs" in readme
+        assert "`enabled`, `warmup`, logs" in readme
 
     def test_the_readme_documents_the_dialect_speakers_and_automatic_detection(self):
         """The caveat must be stated, not merely the speaker names and 'automatic'."""
@@ -334,8 +341,8 @@ class TestQwenDocumentation:
 
 class TestShippedSileroExample:
     def test_the_shipped_ids_map_to_their_upstream_artifacts(self):
-        """The data file serves the local ids while fetching their old upstream names."""
-        storage = YamlDataStorage(config_path_or_model=DATA_YML, active_models=declared_model_ids())
+        """The config serves local ids while fetching the old upstream names."""
+        storage = shipped_storage()
 
         for model_id, upstream_id in SILERO_UPSTREAM_IDS.items():
             model_info = storage.get_model_info(model_id)
@@ -368,34 +375,46 @@ class TestSileroDocumentation:
 
 class TestShippedQwenExample:
     def test_the_shipped_example_declares_both_checkpoint_families(self):
-        """The same two families ship in the data file, not only in the README."""
-        storage = YamlDataStorage(config_path_or_model=DATA_YML, active_models=declared_model_ids())
+        """The same two families ship in config.yml, not only in the README."""
+        config = shipped_models()
+        storage = storage_for_models(
+            {
+                model_id: {**data, "enabled": True}
+                for model_id, data in config.items()
+                if model_id.startswith("qwen3_")
+            }
+        )
 
         assert_qwen_families(storage)
 
-    def test_the_shipped_example_is_declared_but_not_activated(self):
+    def test_the_shipped_example_is_declared_but_disabled(self):
         """Declaring a checkpoint must not download it on a fresh boot.
 
-        A Model Info is served only when it is also named in `active_models`, so an
-        example that stays out of that list costs nothing until an operator opts in.
+        A Model Info is served only when it is enabled, so an example left with
+        `enabled: false` costs nothing until an operator opts in.
         """
-        storage = YamlDataStorage(
-            config_path_or_model=DATA_YML, active_models=shipped_active_models()
-        )
+        config = shipped_models()
+        storage = shipped_storage()
 
-        served_model_ids = {model_info.id for model_info in storage.get_model_infos()}
-
-        assert served_model_ids
-        assert QWEN_BASE_MODEL not in served_model_ids
-        assert QWEN_CUSTOM_VOICE_MODEL not in served_model_ids
+        assert set(declared_model_ids()) >= {
+            QWEN_BASE_MODEL,
+            QWEN_CUSTOM_VOICE_MODEL,
+        }
+        assert config[QWEN_BASE_MODEL]["enabled"] is False
+        assert config[QWEN_CUSTOM_VOICE_MODEL]["enabled"] is False
+        served = {model_info.id for model_info in storage.get_model_infos()}
+        assert served
+        assert QWEN_BASE_MODEL not in served
+        assert QWEN_CUSTOM_VOICE_MODEL not in served
 
 
 def shipped_voice(voice_id: str) -> Voice:
-    """A Voice the shipped data file declares, read the way the server reads it."""
-    storage = YamlDataStorage(config_path_or_model=DATA_YML, active_models=declared_model_ids())
-    voice = storage.get_voice(voice_id)
+    """A Voice the shipped config declares, read the way the server reads it."""
+    voice = storage_for_models(
+        {model_id: {**data, "enabled": True} for model_id, data in shipped_models().items()}
+    ).get_voice(voice_id)
 
-    assert voice is not None, f"{voice_id} is not declared by the shipped data file"
+    assert voice is not None, f"{voice_id} is not declared by the shipped config"
     return voice
 
 
@@ -432,25 +451,23 @@ class TestShippedReferenceAudio:
 
 
 class TestShippedWarmup:
-    def test_the_shipped_warmup_models_preserve_startup_behaviour(self):
-        """The model warmed before this moved to config.yml is still the one warmed."""
-        config = yaml.safe_load(CONFIG_YML.read_text())
-
-        storage = YamlDataStorage(
-            config_path_or_model=DATA_YML,
-            active_models=config["active_models"],
-            warmup_models=config["warmup_models"],
-        )
+    def test_only_silero_ru_is_declared_warm_in_the_shipped_config(self):
+        """A fresh boot warms the one model the shipped config flags for it."""
+        config = shipped_models()
+        storage = shipped_storage()
 
         warmed = [model_info.id for model_info in storage.get_model_infos() if model_info.warmup]
 
         assert warmed == [SILERO_RU_MODEL]
+        assert config[SILERO_RU_MODEL]["warmup"] is True
+        assert "warmup" not in config[SILERO_EN_MODEL]
+        assert config[QWEN_BASE_MODEL]["enabled"] is False
 
 
-def warmup_voices_paragraph() -> str:
-    """The paragraph introducing `warmup_voices`, the one place prose explains it."""
+def voice_warmup_paragraph() -> str:
+    """The paragraph introducing a Voice's `warmup` flag."""
     paragraphs = README.read_text().split("\n\n")
-    return next(p for p in paragraphs if "`warmup_voices`" in p)
+    return next(p for p in paragraphs if "A Voice's `warmup: true`" in p)
 
 
 def flattened(text: str) -> str:
@@ -459,37 +476,29 @@ def flattened(text: str) -> str:
 
 
 class TestWarmupVoiceDocumentation:
-    """The README and config.yml the operator is told the true warmup_voices story."""
+    """The README and config.yml tell the operator how Voice warm-up is selected."""
 
-    def test_the_readme_documents_both_voice_warmup_settings(self):
-        """A setting with no effect the docs never mention is one an operator misses."""
+    def test_the_readme_documents_the_voice_warmup_flag_and_cache_cap(self):
+        """Both the flag and the cap that bounds it are written down."""
         readme = " ".join(README.read_text().split())
 
-        assert "`warmup_voices`" in readme
+        assert "`warmup`" in readme
         assert "`max_voice_prompts`" in readme
 
     def test_the_readme_states_the_defaults(self):
         """The defaults a reader is told are the defaults the server ships."""
-        from src.config import Settings
-
+        default_max_voice_prompts = Settings.model_fields["max_voice_prompts"].default
         readme = " ".join(README.read_text().split())
 
-        assert "`warmup_voices` is empty by default" in readme
-        default_max_voice_prompts = Settings.model_fields["max_voice_prompts"].default
+        assert "the default is `false`" in readme
         assert f"`max_voice_prompts` (default {default_max_voice_prompts})" in readme
 
-    def test_the_readme_states_the_warmup_voice_id_form(self):
-        """The id the warm-up list is keyed on is the one the code derives."""
-        paragraph = " ".join(warmup_voices_paragraph().split())
+    def test_the_readme_says_which_voice_has_a_prompt_to_warm(self):
+        """A warm-up flag on a Voice means a Voice Prompt, not a Speaker."""
+        paragraph = " ".join(voice_warmup_paragraph().split())
 
-        assert VOICE_ID_FORM in paragraph
-
-    def test_the_readme_documents_the_validation_story(self):
-        """The consequences of a warmup id are stated, not left to trial and error."""
-        paragraph = " ".join(warmup_voices_paragraph().split())
-
-        assert "fails startup" in paragraph
-        assert "skipped with a warning" in paragraph
+        assert "Reference Audio" in paragraph
+        assert "Silero" in paragraph
 
     def test_the_readme_documents_the_cap_behaviour(self):
         """The cache cap is stated with what happens to the evictee and the excess."""
@@ -497,13 +506,17 @@ class TestWarmupVoiceDocumentation:
 
         assert "maximum number of Voice Prompts to cache in memory" in readme
         assert "The least recently used Voice Prompt is evicted when limit reached" in readme
-        assert "no more `warmup_voices` are warmed than the cache can keep" in readme
+        assert "no more flagged Voices are warmed than the cache can keep" in readme
 
-    def test_the_readme_shows_a_working_example(self):
-        """An example the reader can copy names a Voice the docs declare."""
-        paragraph = " ".join(warmup_voices_paragraph().split())
+    def test_the_documented_model_and_voice_flags_are_the_ones_the_config_parses(self):
+        """A flag written as documented takes effect when the config is read."""
+        config = yaml.safe_load(CONFIG_YML.read_text())
+        assert "enabled" in config["models"][QWEN_BASE_MODEL]
+        assert "warmup" not in config["models"][SILERO_EN_MODEL]
 
-        assert "warmup_voices: [qwen3_base-bandit]" in paragraph
+        storage = storage_for_models(config["models"])
+        assert storage.get_model_info(SILERO_RU_MODEL).warmup is True
+        assert storage.get_model_info(SILERO_EN_MODEL).warmup is False
 
     def test_the_config_yml_comments_match_the_readme_language(self):
         """A phrase the config.yml comments make must say what the README says."""
@@ -511,7 +524,6 @@ class TestWarmupVoiceDocumentation:
         config = flattened(CONFIG_YML.read_text())
 
         shared_phrases = [
-            "pre-build Voice Prompts for at startup, up to max_voice_prompts",
             "Voice Prompts to cache in memory",
             "The least recently used Voice Prompt is evicted when limit reached",
         ]
@@ -565,7 +577,7 @@ class TestDocumentedTablesMatchTheShapes:
     def test_the_models_table_documents_fields_a_model_info_has(self):
         """A documented key the shape has no field for is a key nothing reads."""
         documented = documented_fields("Models")
-        known = set(ModelInfo.__dataclass_fields__) | {"voices"}
+        known = set(ModelInfo.__dataclass_fields__) | {"voices", "enabled"}
 
         assert documented, "no model fields are documented, so nothing is checked"
         assert (

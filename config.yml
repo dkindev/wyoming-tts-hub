@@ -18,30 +18,65 @@ uri: tcp://127.0.0.1:10200
 # Env: TTS_ZEROCONF
 zeroconf: wyoming-tts-hub
 
-# Runtime allowlist of model ids this instance serves. This is the sole switch:
-# a model is served only if listed here, and an absent or empty list serves nothing.
-# CLI: --active_models a --active_models b
-# Env: TTS_ACTIVE_MODELS=["silero_ru","silero_en"]
-active_models: [silero_ru]
+# Model Infos and the Voices they speak with. config.yml only: this block has no
+# CLI flag and is not documented as an environment setting. It is the single place
+# that describes what the server serves — no separate allowlist or warm-up id lists.
+#
+# A Model Info carries `enabled` (default true) and `warmup` (default false); a
+# Voice carries `warmup` (default false). An absent flag takes its default, so an
+# entry that says nothing extra is enabled and cold. A disabled Model Info
+# contributes no Voice, no advertised Language, no engine load and no download.
+# `enabled: false` is how a declared example such as a Qwen3 checkpoint stays
+# undownloaded until an operator opts in.
+models:
+  silero_ru:
+    engine_type: silero
+    languages: [ru]
+    ssml_supported: true
+    upstream_id: v5_6_ru
+    warmup: true
+    voices:
+      - name: aidar
+      - name: eugene
+      - name: baya
+      - name: kseniya
+      - name: xenia
 
-# Model ids to preload at startup, up to max_models. Ids must also be listed in
-# active_models; an inactive id is skipped with a warning, and an undeclared one
-# fails startup.
-# CLI: --warmup_models silero_ru --warmup_models silero_en
-# Env: TTS_WARMUP_MODELS=["silero_ru"]
-warmup_models: [silero_ru]
+  silero_en:
+    engine_type: silero
+    languages: [en]
+    ssml_supported: true
+    upstream_id: v3_en
+    voices:
+      - name: henry
+        speaker: en_2
+      - name: sophia
+        speaker: en_3
 
-# Voice ids in '<model id>-<voice name>' form to pre-build Voice Prompts for at
-# startup, up to max_voice_prompts, so the first request for a warmed voice skips
-# the prompt build. An unknown id fails startup naming every offender, and an id
-# whose Model Info is not in active_models is skipped with a warning.
-# CLI: --warmup_voices qwen3_base-bandit
-# Env: TTS_WARMUP_VOICES=["qwen3_base-bandit"]
-warmup_voices: []
+  qwen3_base:
+    engine_type: qwen3
+    languages: [ru]
+    revision: fd4b254389122332181a7c3db7f27e918eec64e3
+    upstream_id: Qwen/Qwen3-TTS-12Hz-1.7B-Base
+    enabled: false
+    voices:
+      - name: bandit
+        ref_audio: data/voice_profiles/bandit.mp3
+        ref_text: "Привет! Я твой новый голос. Я буду жить на этой странице донатов."
+
+  qwen3_custom_voice:
+    engine_type: qwen3
+    languages: [en]
+    upstream_id: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+    enabled: false
+    voices:
+      - name: ryan
+        speaker: Ryan
+        instruct: "Speak calmly and clearly."
 
 # Maximum number of Voice Prompts to cache in memory.
 # The least recently used Voice Prompt is evicted when limit reached, and the
-# same cap bounds warm-up: no more warmup_voices are warmed than the cache can
+# same cap bounds warm-up: no more flagged Voices are warmed than the cache can
 # keep, a build that fails is skipped with a warning without stopping startup.
 # CLI: --max_voice_prompts
 # Env: TTS_MAX_VOICE_PROMPTS
@@ -88,7 +123,8 @@ max_concurrent_sentences_per_model: 2
 # Env: TTS_MAX_SENTENCE_CHARS
 max_sentence_chars: 140
 
-# Local path to the voice/model mapping configuration file.
+# Legacy path to the retired model data file. Models and Voices now live in the
+# `models` block above; this setting is no longer read by the server.
 # CLI: --data_yml_path
 # Env: TTS_DATA_YML_PATH
 data_yml_path: data/data.yml
@@ -139,8 +175,8 @@ silero:
 # Reusable LLM prompts for text normalization, keyed by prompt id.
 # config.yml only: no CLI flag reads this block.
 # It is referenced by id from normalization.text/ssml.prompts below, and from a
-# Voice's normalization prompt_id in data/data.yml; a reference naming an id that
-# is not declared here fails startup.
+# Voice's normalization prompt_id in the models block above; a reference naming an
+# id that is not declared here fails startup.
 prompts:
   # Instruction text sent to the LLM, and the LLM model to normalize with.
   ru_text:

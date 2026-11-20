@@ -4,7 +4,7 @@ import re
 from functools import lru_cache
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
+from pydantic import BaseModel, Field, HttpUrl, ValidationError, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -13,7 +13,16 @@ from pydantic_settings import (
 )
 
 from src import __metadata__
-from src.tts.models import BackendType, NormalizationType
+from src.tts.models import (
+    BackendType,
+    EngineType,
+    ModelInfo,
+    NormalizationType,
+    PredefinedData,
+    TextFormat,
+    Voice,
+    VoiceNormalization,
+)
 
 
 class TorchSettings(BaseModel):
@@ -50,6 +59,88 @@ class PromptConfig(BaseModel):
 
     model: str = Field(description="LLM model name to normalize with.")
     """LLM model name to normalize with."""
+
+
+class VoiceNormalizationConfig(BaseModel):
+    """One Voice's normalization override for a Language and Text Format."""
+
+    enabled: bool = True
+    type: NormalizationType = NormalizationType.SIMPLE
+    prompt_id: str | None = None
+
+
+class VoiceConfig(BaseModel):
+    """A Voice declared alongside its Model Info in config.yml."""
+
+    name: str
+    speaker: str | None = None
+    ref_audio: str | None = None
+    ref_text: str | None = None
+    instruct: str | None = None
+    warmup: bool = False
+    """Build this Voice's Voice Prompt when its engine warms, rather than on first use."""
+
+    normalization: dict[str, dict[str, VoiceNormalizationConfig]] | None = None
+    """Per-Language, per-Text-Format overrides keyed by `text` or `ssml`."""
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def name_must_not_be_blank(cls, value: object) -> object:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("'name' must be a non-empty string")
+        return value
+
+
+class ModelConfig(BaseModel):
+    """A Model Info and its Voices, keyed by model id in config.yml."""
+
+    engine_type: EngineType
+    languages: list[str]
+    ssml_supported: bool = False
+    language_auto_detected: bool = False
+    hash_prefix: str | None = None
+    revision: str | None = None
+    upstream_id: str | None = None
+    enabled: bool = True
+    """A disabled Model Info contributes no Voice, Language, engine load or download."""
+
+    warmup: bool = False
+    """Preload this Model Info at startup rather than on the first request."""
+
+    voices: list[VoiceConfig] = Field(default_factory=list)
+
+    @field_validator("engine_type", mode="before")
+    @classmethod
+    def parse_engine_type(cls, value: object) -> object:
+        families = ", ".join(engine_type.value for engine_type in EngineType)
+        if isinstance(value, EngineType):
+            return value
+        if value is None:
+            raise ValueError(f"missing required 'engine_type' (one of: {families})")
+        try:
+            return EngineType(value)
+        except (ValueError, TypeError):
+            raise ValueError(
+                f"unknown 'engine_type' {value!r} (expected one of: {families})"
+            ) from None
+
+    @field_validator("languages")
+    @classmethod
+    def languages_must_not_be_empty(cls, value: list[str]) -> list[str]:
+        languages = [language.strip() for language in value if language.strip()]
+        if not languages:
+            raise ValueError("'languages' must be a non-empty list")
+        return languages
+
+    @field_validator("voices")
+    @classmethod
+    def voice_names_must_be_unique(cls, value: list[VoiceConfig]) -> list[VoiceConfig]:
+        seen: set[str] = set()
+        for voice in value:
+            if voice.name in seen:
+                raise ValueError(f"duplicate voice name {voice.name!r}")
+            seen.add(voice.name)
+        return value
 
 
 class TextFormatNormalizationSettings(BaseModel):
@@ -202,41 +293,6 @@ class Settings(BaseSettings):
     )
     """Zeroconf discovery name. Empty string means disabled. Set to a name (e.g. 'silero-tts') to enable."""
 
-    active_models: list[str] = Field(
-        default_factory=list,
-        description="Runtime allowlist of model ids this instance serves. Absent or empty serves nothing.",
-    )
-    """Runtime allowlist of model ids this instance serves. Absent or empty serves nothing."""
-
-    warmup_models: list[str] = Field(
-        default_factory=list,
-        description="Model ids to preload at startup, up to max_models. Each id must also be in active_models to be served.",
-    )
-    """Model ids to preload at startup, up to `max_models`.
-
-    An id must also be in `active_models` to be served; one that is declared but
-    inactive is skipped with a warning, and one that names no declared Model Info
-    fails startup.
-    """
-
-    warmup_voices: list[str] = Field(
-        default_factory=list,
-        description="Voice ids in '<model id>-<voice name>' form to pre-build Voice Prompts for at startup, up to max_voice_prompts.",
-    )
-    """Voice ids in `<model id>-<voice name>` form to maximally warm at startup, up to
-    `max_voice_prompts`.
-
-    An id must also belong to a served Model Info; one that names no declared Voice
-    fails startup, and one whose Model Info is not active is skipped with a warning.
-    """
-
-    @field_validator("active_models", "warmup_models", "warmup_voices", mode="before")
-    @classmethod
-    def coerce_id_lists_none(cls, v: object) -> object:
-        if v is None:
-            return []
-        return v
-
     streaming: bool = Field(
         default=True,
         description="Enable audio streaming.",
@@ -318,6 +374,37 @@ class Settings(BaseSettings):
     """
 
     silero: SileroSettings = Field(default_factory=SileroSettings)
+    models: dict[str, ModelConfig] = Field(
+        default_factory=dict,
+        description="Model Infos and their Voices served by this instance, keyed by model id.",
+    )
+    """The Model Infos and Voices this instance serves, keyed by local model id.
+
+    This block and `prompts` belong in `config.yml`: neither generates a CLI flag
+    and neither is documented as an environment setting. It replaces the former
+    allowlist and warm-up lists.
+    """
+
+    @field_validator("models", mode="before")
+    @classmethod
+    def validate_model_entries(cls, value: object) -> object:
+        """Name the offending model and field when a model entry cannot be read."""
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise ValueError("'models' must be a mapping of model ids to their configuration")
+
+        for model_id, model_data in value.items():
+            try:
+                ModelConfig.model_validate(model_data)
+            except ValidationError as exc:
+                details = "; ".join(
+                    f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+                    for error in exc.errors()
+                )
+                raise ValueError(f"Model '{model_id}': {details}") from exc
+        return value
+
     prompts: dict[str, PromptConfig] = Field(
         default_factory=dict,
         description="Reusable LLM prompts for text normalization, keyed by prompt id.",
@@ -376,7 +463,7 @@ class CustomYamlSource(YamlConfigSettingsSource):
 class CliArgsSource(PydanticBaseSettingsSource):
     # Sections written as structured blocks rather than scalar settings: the CLI
     # generator would flatten them into flags that cannot hold them.
-    _fields_to_skip = ["normalization", "silero", "prompts"]
+    _fields_to_skip = ["normalization", "silero", "prompts", "models"]
 
     def get_field_value(self, field, field_name):
         return None
@@ -401,12 +488,15 @@ class CliArgsSource(PydanticBaseSettingsSource):
         cli_mapping: dict[str, list[str]] = {}
 
         def _add_field(prefix: list[str], field_name: str, sub_info: dict[str, Any]):
+            # Skip by where a field sits in the settings schema, not by how its CLI
+            # name begins: `models` is a config-file-only block, while `models_dir`
+            # is its own scalar setting and must keep its flag.
+            structural_root = prefix[0] if prefix else field_name
+            if structural_root in self._fields_to_skip:
+                return
+
             full_prefix = "_".join(prefix) + "_" if prefix else ""
             cli_name = f"{full_prefix}{field_name}"
-
-            for field_to_skip in self._fields_to_skip:
-                if cli_name.startswith(field_to_skip):
-                    return
 
             help_text = sub_info.get("description", "")
             type = sub_info.get("type")
@@ -480,3 +570,72 @@ class CliArgsSource(PydanticBaseSettingsSource):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+def models_to_predefined_data(models: dict[str, ModelConfig]) -> PredefinedData:
+    """Turn the config.yml `models` block into the data the storage indexes.
+
+    A disabled Model Info is dropped here, together with its Voices and their
+    normalization overrides, so it cannot reach discovery or warming at all. An
+    enabled one keeps the `warmup` flags its entry declared.
+    """
+    model_infos: list[ModelInfo] = []
+    voices: list[Voice] = []
+    normalizations: list[VoiceNormalization] = []
+
+    for model_id, model in models.items():
+        if not model.enabled:
+            continue
+
+        model_infos.append(
+            ModelInfo(
+                id=model_id,
+                engine_type=model.engine_type,
+                languages=list(model.languages),
+                upstream_id=(model.upstream_id or "").strip() or model_id,
+                ssml_supported=model.ssml_supported,
+                language_auto_detected=model.language_auto_detected,
+                hash_prefix=model.hash_prefix or None,
+                revision=model.revision or None,
+                warmup=model.warmup,
+            )
+        )
+
+        for voice in model.voices:
+            voice_id = f"{model_id}-{voice.name}"
+            voices.append(
+                Voice(
+                    id=voice_id,
+                    name=voice.name,
+                    speaker=(voice.speaker or "").strip() or voice.name,
+                    model_id=model_id,
+                    ref_audio=voice.ref_audio or None,
+                    ref_text=voice.ref_text or None,
+                    instruct=voice.instruct or None,
+                    warmup=voice.warmup,
+                )
+            )
+
+            for language, formats in (voice.normalization or {}).items():
+                for text_format_str, declared in formats.items():
+                    try:
+                        text_format = TextFormat(text_format_str)
+                    except ValueError:
+                        continue
+
+                    normalizations.append(
+                        VoiceNormalization(
+                            voice_id=voice_id,
+                            text_format=text_format,
+                            language=language,
+                            type=declared.type,
+                            enabled=declared.enabled,
+                            prompt_id=declared.prompt_id,
+                        )
+                    )
+
+    return PredefinedData(
+        models=model_infos,
+        voices=voices,
+        voice_normalizations=normalizations or None,
+    )

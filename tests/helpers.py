@@ -11,7 +11,8 @@ import yaml
 from wyoming.audio import AudioChunk, AudioStart
 from wyoming.event import Event, read_event
 
-from src.tts.data_storage import DataStorage
+from src.config import Settings, models_to_predefined_data
+from src.tts.data_storage import DataStorage, InMemoryDataStorage
 from src.tts.engine import TtsEngine
 from src.tts.engine_hub import TtsEngineHub
 from src.tts.middleware import FramingMiddleware
@@ -36,6 +37,12 @@ def hash_models_yml(yml_path: str) -> str:
         for chunk in iter(lambda: f.read(8192), b""):
             hasher.update(chunk)
     return hasher.hexdigest().lower()
+
+
+def storage_for_models(models: dict) -> InMemoryDataStorage:
+    """Build the storage the server uses from a config.yml `models` block."""
+    settings = Settings(models=models, _env_file=None)
+    return InMemoryDataStorage(models_to_predefined_data(settings.models))
 
 
 def models_yml_path(models_dir: str) -> str:

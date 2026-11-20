@@ -6,10 +6,16 @@ from loguru import logger
 from openai import AsyncOpenAI
 from wyoming.server import AsyncServer, AsyncTcpServer
 
-from src.config import NormalizationSettings, OpenAiSettings, Settings, get_settings
+from src.config import (
+    NormalizationSettings,
+    OpenAiSettings,
+    Settings,
+    get_settings,
+    models_to_predefined_data,
+)
 from src.handler import TtsEngineHubEventHandler
 from src.logger import setup_logging
-from src.tts.data_storage import YamlDataStorage
+from src.tts.data_storage import DataStorage, InMemoryDataStorage
 from src.tts.engine_factory import TtsEngineFactory
 from src.tts.engine_hub import TtsEngineHub
 from src.tts.engine_manager import TtsEngineManager
@@ -70,7 +76,7 @@ async def register_zeroconf_server(name: str, for_server: AsyncServer):
     logger.debug("Zeroconf discovery enabled")
 
 
-def warn_unreachable_prompts(settings: NormalizationSettings, data_storage: YamlDataStorage):
+def warn_unreachable_prompts(settings: NormalizationSettings, data_storage: DataStorage):
     """Say which configured normalization prompts can never be selected.
 
     Reported rather than refused: an unreachable prompt is inert, so the server still
@@ -90,12 +96,12 @@ def warn_unreachable_prompts(settings: NormalizationSettings, data_storage: Yaml
         )
 
 
-def validate_prompt_references(settings: Settings, data_storage: YamlDataStorage) -> None:
+def validate_prompt_references(settings: Settings, data_storage: DataStorage) -> None:
     """Refuse a reference to a prompt id the `prompts` registry does not declare.
 
     Both homes of a reference are checked in one pass — the server-wide
-    normalization settings in config.yml and a Voice's normalization in data.yml —
-    so one error names every offender rather than failing at the first: an operator
+    normalization settings and a Voice's normalization in config.yml — so one
+    error names every offender rather than failing at the first: an operator
     fixing a typo should see all of them at once.
 
     This is not the same as a request that resolves no prompt at all. There, no
@@ -137,12 +143,7 @@ async def main():
     server = AsyncServer.from_uri(settings.uri)
 
     normalization_client = create_openai_client(settings.normalization.openai)
-    data_storage = YamlDataStorage(
-        config_path_or_model=settings.data_yml_path,
-        active_models=settings.active_models,
-        warmup_models=settings.warmup_models,
-        warmup_voices=settings.warmup_voices,
-    )
+    data_storage = InMemoryDataStorage(models_to_predefined_data(settings.models))
     validate_prompt_references(settings, data_storage)
     warn_unreachable_prompts(settings.normalization, data_storage)
     engine_manager = TtsEngineManager(

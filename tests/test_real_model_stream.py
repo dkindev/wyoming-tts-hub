@@ -34,9 +34,9 @@ from wyoming.tts import (
     SynthesizeVoice,
 )
 
-from src.config import Settings, SileroSettings
+from src.config import Settings, SileroSettings, models_to_predefined_data
 from src.handler import TtsEngineHubEventHandler
-from src.tts.data_storage import YamlDataStorage
+from src.tts.data_storage import InMemoryDataStorage
 from src.tts.engine import TtsEngine
 from src.tts.engine_factory import TtsEngineFactory
 from src.tts.engine_hub import TtsEngineHub
@@ -58,7 +58,7 @@ from tests.helpers import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DATA_YML_PATH = REPO_ROOT / "data" / "data.yml"
+CONFIG_YML_PATH = REPO_ROOT / "config.yml"
 MODELS_DIR = REPO_ROOT / "models"
 REGISTRY_PATH = MODELS_DIR / "silero" / "models.yml"
 
@@ -202,6 +202,12 @@ def blocking_downloads():
         yield {"urlretrieve": urlretrieve, "download_url_to_file": download_url_to_file}
 
 
+def selected_models() -> dict:
+    """The one Model this check selects, read from the config.yml that ships."""
+    config = yaml.safe_load(CONFIG_YML_PATH.read_text())
+    return {MODEL_ID: config["models"][MODEL_ID]}
+
+
 def make_settings(absent_config_path: Path) -> Settings:
     """Settings for the check, pinned to the Model the check selects.
 
@@ -216,9 +222,8 @@ def make_settings(absent_config_path: Path) -> Settings:
         monkeypatch.setenv("TTS_CONFIG_PATH", str(absent_config_path))
 
         return Settings(
-            active_models=[MODEL_ID],
+            models=selected_models(),
             _env_file=None,
-            data_yml_path=str(DATA_YML_PATH),
             models_dir=str(MODELS_DIR),
             frame_duration=50,
             inference_timeout=60,
@@ -228,9 +233,7 @@ def make_settings(absent_config_path: Path) -> Settings:
 
 async def synthesize_and_read(settings: Settings) -> StreamedRequest:
     """Synthesize `TEXT` through the real wiring and read back what a client would."""
-    storage = YamlDataStorage(
-        config_path_or_model=settings.data_yml_path, active_models=settings.active_models
-    )
+    storage = InMemoryDataStorage(models_to_predefined_data(settings.models))
     factory = RecordingTtsEngineFactory(settings=settings)
     engine_manager = TtsEngineManager(
         backendType=settings.backend_type,
@@ -316,11 +319,11 @@ def streamed(tmp_path_factory) -> StreamedRequest:
 class TestRealModelStream:
     """A real Model's audio reaches a client unchanged."""
 
-    def test_the_check_activates_only_the_local_model_id(self, tmp_path):
+    def test_the_check_serves_only_the_local_model_id(self, tmp_path):
         """The local id is selected here, not inherited from a .env or config file."""
         settings = make_settings(tmp_path / "absent-config.yml")
 
-        assert settings.active_models == [MODEL_ID]
+        assert list(settings.models) == [MODEL_ID]
 
     def test_the_loaded_model_info_keeps_its_local_and_upstream_ids(self, streamed):
         """The local id selects the Model Info; the upstream id still names its artifact."""

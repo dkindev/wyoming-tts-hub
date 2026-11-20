@@ -121,7 +121,7 @@ class TestSileroSettings:
 
     def test_models_dir_comes_from_the_yaml_source(self, monkeypatch, tmp_path):
         """models_dir in the config file wins over the Python default."""
-        cfg = write_config(tmp_path, "active_models: [a]\nmodels_dir: models\n")
+        cfg = write_config(tmp_path, "models_dir: models\n")
         monkeypatch.setattr("sys.argv", ["prog", "--config", cfg])
 
         settings = Settings()
@@ -138,160 +138,115 @@ class TestSileroSettings:
         assert settings.models_dir == "models"
 
 
-class TestActiveModels:
-    def test_missing_active_models_serves_nothing(self, monkeypatch, tmp_path):
-        """A config without active_models starts with an empty allowlist."""
-        cfg = tmp_path / "config.yml"
-        cfg.write_text("models_dir: models\n")
-        monkeypatch.setattr("sys.argv", ["prog", "--config", str(cfg)])
+class TestModelsBlock:
+    """Models and Voices are declared in config.yml alone, not through settings sources."""
 
-        assert Settings().active_models == []
+    MODEL_YAML = """
+models:
+  silero_ru:
+    engine_type: silero
+    languages: [ru]
+    upstream_id: v5_6_ru
+    warmup: true
+    voices:
+      - name: aidar
+        warmup: true
+  qwen3_base:
+    engine_type: qwen3
+    languages: [ru]
+    enabled: false
+    voices:
+      - name: bandit
+        ref_audio: data/voice_profiles/bandit.mp3
+"""
 
-    def test_empty_active_models_is_allowed(self, monkeypatch, tmp_path):
-        """An empty active_models list is read as an empty allowlist, not a validation error."""
-        cfg = tmp_path / "config.yml"
-        cfg.write_text("active_models: []\n")
-        monkeypatch.setattr("sys.argv", ["prog", "--config", str(cfg)])
+    def test_an_absent_block_is_empty(self, monkeypatch, tmp_path):
+        """A config with no models serves none; the block is optional."""
+        cfg = write_config(tmp_path, "models_dir: models\n")
+        monkeypatch.setattr("sys.argv", ["prog", "--config", cfg])
 
-        assert Settings().active_models == []
+        assert Settings().models == {}
 
-    def test_null_active_models_serves_nothing(self, monkeypatch, tmp_path):
-        """An explicit null is read as an empty allowlist."""
-        cfg = tmp_path / "config.yml"
-        cfg.write_text("active_models: null\n")
-        monkeypatch.setattr("sys.argv", ["prog", "--config", str(cfg)])
-
-        assert Settings().active_models == []
-
-    def test_yaml_list_populates_active_models(self, monkeypatch, tmp_path):
-        """active_models: [a, b] in YAML populates the setting."""
-        cfg = tmp_path / "config.yml"
-        cfg.write_text("active_models: [a, b]\n")
-        monkeypatch.delenv("TTS_ACTIVE_MODELS", raising=False)
-        monkeypatch.setattr("sys.argv", ["prog", "--config", str(cfg)])
+    def test_the_block_is_read_from_the_config_file(self, monkeypatch, tmp_path):
+        """Model Info fields and Voice fields come from the one YAML document."""
+        cfg = write_config(tmp_path, self.MODEL_YAML)
+        monkeypatch.setattr("sys.argv", ["prog", "--config", cfg])
 
         settings = Settings()
-        assert settings.active_models == ["a", "b"]
 
-    def test_cli_repeated_flags_populate_active_models(self, monkeypatch):
-        """Repeated --active_models CLI flags populate the setting as a list."""
-        monkeypatch.setattr(
-            "sys.argv",
-            ["prog", "--active_models", "a", "--active_models", "b"],
+        assert list(settings.models) == ["silero_ru", "qwen3_base"]
+        ru = settings.models["silero_ru"]
+        assert ru.engine_type.value == "silero"
+        assert ru.languages == ["ru"]
+        assert ru.upstream_id == "v5_6_ru"
+        assert ru.enabled is True
+        assert ru.warmup is True
+        assert ru.voices[0].name == "aidar"
+        assert ru.voices[0].warmup is True
+        assert settings.models["qwen3_base"].enabled is False
+
+    def test_flags_have_their_documented_defaults(self, monkeypatch, tmp_path):
+        """An omitted enabled or warmup is true or false respectively, for Models and Voices."""
+        cfg = write_config(
+            tmp_path,
+            "models:\n  plain:\n    engine_type: silero\n    languages: [ru]\n"
+            "    voices:\n      - name: aidar\n",
         )
+        monkeypatch.setattr("sys.argv", ["prog", "--config", cfg])
 
         settings = Settings()
-        assert settings.active_models == ["a", "b"]
+        model = settings.models["plain"]
 
-    def test_env_json_populates_active_models(self, monkeypatch):
-        """TTS_ACTIVE_MODELS as a JSON array populates the setting."""
-        monkeypatch.setenv("TTS_ACTIVE_MODELS", '["a", "b"]')
+        assert model.enabled is True
+        assert model.warmup is False
+        assert model.voices[0].warmup is False
 
-        settings = Settings()
-        assert settings.active_models == ["a", "b"]
-
-
-class TestWarmupModels:
-    def test_missing_warmup_models_is_empty(self, monkeypatch, tmp_path):
-        """A config without warmup_models starts with no model to pre-warm."""
-        cfg = tmp_path / "config.yml"
-        cfg.write_text("models_dir: models\n")
-        monkeypatch.setattr("sys.argv", ["prog", "--config", str(cfg)])
-
-        assert Settings().warmup_models == []
-
-    def test_empty_warmup_models_is_allowed(self, monkeypatch, tmp_path):
-        """An empty warmup_models list is read as no model to pre-warm."""
-        cfg = tmp_path / "config.yml"
-        cfg.write_text("warmup_models: []\n")
-        monkeypatch.setattr("sys.argv", ["prog", "--config", str(cfg)])
-
-        assert Settings().warmup_models == []
-
-    def test_null_warmup_models_is_empty(self, monkeypatch, tmp_path):
-        """An explicit null is read as no model to pre-warm."""
-        cfg = tmp_path / "config.yml"
-        cfg.write_text("warmup_models: null\n")
-        monkeypatch.setattr("sys.argv", ["prog", "--config", str(cfg)])
-
-        assert Settings().warmup_models == []
-
-    def test_yaml_list_populates_warmup_models(self, monkeypatch, tmp_path):
-        """warmup_models: [a, b] in YAML populates the setting."""
-        cfg = tmp_path / "config.yml"
-        cfg.write_text("warmup_models: [a, b]\n")
-        monkeypatch.delenv("TTS_WARMUP_MODELS", raising=False)
-        monkeypatch.setattr("sys.argv", ["prog", "--config", str(cfg)])
-
-        assert Settings().warmup_models == ["a", "b"]
-
-    def test_cli_repeated_flags_populate_warmup_models(self, monkeypatch):
-        """Repeated --warmup_models CLI flags populate the setting as a list."""
-        monkeypatch.setattr(
-            "sys.argv",
-            ["prog", "--warmup_models", "a", "--warmup_models", "b"],
-        )
-
-        assert Settings().warmup_models == ["a", "b"]
-
-    def test_env_json_populates_warmup_models(self, monkeypatch):
-        """TTS_WARMUP_MODELS as a JSON array populates the setting."""
-        monkeypatch.setenv("TTS_WARMUP_MODELS", '["a", "b"]')
-
-        assert Settings().warmup_models == ["a", "b"]
-
-
-class TestWarmupVoices:
-    def test_missing_warmup_voices_is_empty(self, monkeypatch, tmp_path):
-        """A config without warmup_voices starts with no voice to pre-warm."""
-        cfg = tmp_path / "config.yml"
-        cfg.write_text("models_dir: models\n")
-        monkeypatch.setattr("sys.argv", ["prog", "--config", str(cfg)])
-
-        assert Settings().warmup_voices == []
-
-    def test_empty_warmup_voices_is_allowed(self, monkeypatch, tmp_path):
-        """An empty warmup_voices list is read as no voice to pre-warm."""
-        cfg = tmp_path / "config.yml"
-        cfg.write_text("warmup_voices: []\n")
-        monkeypatch.setattr("sys.argv", ["prog", "--config", str(cfg)])
-
-        assert Settings().warmup_voices == []
-
-    def test_null_warmup_voices_is_empty(self, monkeypatch, tmp_path):
-        """An explicit null is read as no voice to pre-warm."""
-        cfg = tmp_path / "config.yml"
-        cfg.write_text("warmup_voices: null\n")
-        monkeypatch.setattr("sys.argv", ["prog", "--config", str(cfg)])
-
-        assert Settings().warmup_voices == []
-
-    def test_yaml_list_populates_warmup_voices(self, monkeypatch, tmp_path):
-        """warmup_voices: [a-b, a-c] in YAML populates the setting."""
-        cfg = tmp_path / "config.yml"
-        cfg.write_text("warmup_voices: [silero_ru-aidar, silero_ru-baya]\n")
-        monkeypatch.delenv("TTS_WARMUP_VOICES", raising=False)
-        monkeypatch.setattr("sys.argv", ["prog", "--config", str(cfg)])
+    def test_the_block_generates_no_cli_flag(self, monkeypatch, tmp_path):
+        """A `--models` flag cannot override the block the server reads."""
+        cfg = write_config(tmp_path, self.MODEL_YAML)
+        monkeypatch.setattr("sys.argv", ["prog", "--config", cfg, "--models", "not-a-mapping"])
 
         settings = Settings()
-        assert settings.warmup_voices == ["silero_ru-aidar", "silero_ru-baya"]
+        assert list(settings.models) == ["silero_ru", "qwen3_base"]
 
-    def test_cli_repeated_flags_populate_warmup_voices(self, monkeypatch):
-        """Repeated --warmup_voices CLI flags populate the setting as a list."""
-        monkeypatch.setattr(
-            "sys.argv",
-            ["prog", "--warmup_voices", "a-b", "--warmup_voices", "a-c"],
-        )
+    def test_models_dir_still_has_its_cli_flag(self, monkeypatch):
+        """Skipping the `models` block must not swallow the sibling `models_dir` flag."""
+        monkeypatch.setattr("sys.argv", ["prog", "--models_dir", "/from/cli"])
 
         settings = Settings()
-        assert settings.warmup_voices == ["a-b", "a-c"]
+        assert settings.models_dir == "/from/cli"
 
-    def test_env_json_populates_warmup_voices(self, monkeypatch):
-        """TTS_WARMUP_VOICES as a JSON array populates the setting."""
-        monkeypatch.setenv("TTS_WARMUP_VOICES", '["a-b", "a-c"]')
+    @pytest.mark.parametrize(
+        "flag",
+        [
+            "--active_models",
+            "--warmup_models",
+            "--warmup_voices",
+        ],
+    )
+    def test_the_retired_id_lists_have_no_cli_flag(self, monkeypatch, flag):
+        """A flag from the removed allowlist and warm-up lists names no setting."""
+        monkeypatch.setattr("sys.argv", ["prog", flag, "a"])
 
         settings = Settings()
-        assert settings.warmup_voices == ["a-b", "a-c"]
+        assert not hasattr(settings, flag.removeprefix("--"))
+
+    def test_the_shipped_config_declares_the_served_models(self):
+        """The config.yml that ships is itself the model/Voice source of truth."""
+        config = yaml.safe_load((Path(__file__).resolve().parent.parent / "config.yml").read_text())
+
+        assert set(config["models"]) == {
+            "silero_ru",
+            "silero_en",
+            "qwen3_base",
+            "qwen3_custom_voice",
+        }
+        assert config["models"]["silero_ru"]["warmup"] is True
+        assert config["models"]["qwen3_base"]["enabled"] is False
+        assert config["models"]["qwen3_custom_voice"]["enabled"] is False
+        assert "active_models" not in config
+        assert "warmup_models" not in config
+        assert "warmup_voices" not in config
 
 
 class TestMaxVoicePrompts:
@@ -346,9 +301,7 @@ class TestBackendType:
 
     def test_yaml_populates(self, monkeypatch, tmp_path):
         """backend_type: torch in YAML populates the setting."""
-        cfg = write_config(
-            tmp_path, "backend_type: torch\nactive_models: [v5_6_ru]\n", name="config.yml"
-        )
+        cfg = write_config(tmp_path, "backend_type: torch\n", name="config.yml")
         monkeypatch.setattr("sys.argv", ["prog", "--config", cfg])
 
         settings = Settings()
@@ -376,7 +329,7 @@ class TestTorchSettings:
 
     def test_device_from_the_config_file(self, monkeypatch, tmp_path):
         """device in the config file overrides the Python default."""
-        cfg = write_config(tmp_path, "active_models: [a]\ntorch:\n  device: cuda\n")
+        cfg = write_config(tmp_path, "torch:\n  device: cuda\n")
         monkeypatch.setattr("sys.argv", ["prog", "--config", cfg])
 
         settings = Settings()
@@ -389,7 +342,7 @@ class TestYamlConfigSource:
         """Values in the config file take priority over the Field defaults."""
         cfg = write_config(
             tmp_path,
-            "active_models: [a]\n"
+            ""
             "env_type: production\n"
             "uri: tcp://0.0.0.0:10201\n"
             "max_models: 5\n"
@@ -433,12 +386,12 @@ class TestHermeticConstruction:
     def test_local_env_file_is_not_read(self):
         """A .env file beside the test does not reach it."""
         local_env = Path(".env")
-        local_env.write_text("TTS_MODELS_DIR=/from/local/env\nTTS_ACTIVE_MODELS=['local']\n")
+        local_env.write_text("TTS_MODELS_DIR=/from/local/env\n")
 
         settings = Settings()
 
         assert settings.models_dir == "models"
-        assert settings.active_models == ["test_model"]
+        assert settings.models == {}
 
     def test_the_shipped_config_agrees_with_the_default(self):
         """The file and the default name one directory, so neither can drift alone.
@@ -457,7 +410,7 @@ class TestHermeticConstruction:
         """TTS_CONFIG_PATH decides which YAML file the source reads."""
         cfg = write_config(
             tmp_path,
-            "active_models: [elsewhere]\nmodels_dir: /from/config/path\n",
+            "models_dir: /from/config/path\n",
             name="elsewhere.yml",
         )
         monkeypatch.setenv("TTS_CONFIG_PATH", cfg)
@@ -465,7 +418,7 @@ class TestHermeticConstruction:
         settings = Settings()
 
         assert settings.models_dir == "/from/config/path"
-        assert settings.active_models == ["elsewhere"]
+        assert settings.models == {}
 
     def test_a_test_can_still_override_through_the_environment(self, monkeypatch):
         """The environment remains a way to set a setting when a test means to."""
@@ -486,11 +439,10 @@ class TestShippedNormalizationPrompts:
 
     @staticmethod
     def shipped():
-        """The settings and the data file, as the server ships them."""
+        """The shipped config.yml, which holds models and prompts alike."""
         root = Path(__file__).resolve().parent.parent
         config = yaml.safe_load((root / "config.yml").read_text())
-        data = yaml.safe_load((root / "data" / "data.yml").read_text())
-        return config, data
+        return config, config
 
     @staticmethod
     def prompt_ids(config, text_format) -> dict[str, str]:
