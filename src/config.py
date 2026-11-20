@@ -4,6 +4,7 @@ import re
 from functools import lru_cache
 from typing import Any, Literal
 
+from loguru import logger
 from pydantic import BaseModel, Field, HttpUrl, ValidationError, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
@@ -580,6 +581,12 @@ def models_to_predefined_data(models: dict[str, ModelConfig]) -> PredefinedData:
 
     for model_id, model in models.items():
         if not model.enabled:
+            if model.warmup:
+                logger.warning(
+                    "Model '{model_id}' is flagged for warm-up but is disabled, so it "
+                    "cannot be warmed and stays cold",
+                    model_id=model_id,
+                )
             continue
 
         model_infos.append(

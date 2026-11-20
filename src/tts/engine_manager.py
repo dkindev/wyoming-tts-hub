@@ -184,13 +184,40 @@ class TtsEngineManager:
             logger.info("Warming up...")
 
             models = self._data_storage.get_model_infos()
-            to_warm = [model_info for model_info in models if model_info.warmup][
-                : self._cache_capacity
-            ]
+            flagged = [model_info for model_info in models if model_info.warmup]
+            to_warm = flagged[: self._cache_capacity]
+            left_cold = flagged[self._cache_capacity :]
+
+            if left_cold:
+                logger.warning(
+                    "Skipping warm-up for {count} model(s) beyond the model cache capacity "
+                    "({capacity}): {model_ids}",
+                    count=len(left_cold),
+                    capacity=self._cache_capacity,
+                    model_ids=", ".join(model_info.id for model_info in left_cold),
+                )
 
             logger.debug("Models to warm up: {count}", count=len(to_warm))
 
-            warmup_voices = [voice for voice in self._data_storage.get_voices() if voice.warmup]
+            # A Voice with no Reference Audio has no Voice Prompt to build, so its
+            # warm-up flag cannot be honoured. Report every such Voice once and leave
+            # it out of the set handed to the engines.
+            warmup_voices: list[Voice] = []
+            without_reference: list[Voice] = []
+            for voice in self._data_storage.get_voices():
+                if not voice.warmup:
+                    continue
+                if (voice.ref_audio or "").strip():
+                    warmup_voices.append(voice)
+                else:
+                    without_reference.append(voice)
+
+            if without_reference:
+                logger.warning(
+                    "Skipping warm-up for Voice(s) with no Reference Audio, so no Voice "
+                    "Prompt can be built: {voice_ids}",
+                    voice_ids=", ".join(voice.id for voice in without_reference),
+                )
 
             for model_info in to_warm:
                 try:
@@ -259,9 +286,18 @@ class TtsEngineManager:
         engine = self._engine_factory.create(model_info, self._backendType)
         # Prompt-cache capacity caps each model's Voices: a model's own flagged voices
         # must not be displaced by another model's filling the slice.
-        model_voices = [voice for voice in warmup_voices or [] if voice.model_id == model_info.id][
-            : self._max_voice_prompts
-        ]
+        flagged_voices = [voice for voice in warmup_voices or [] if voice.model_id == model_info.id]
+        model_voices = flagged_voices[: self._max_voice_prompts]
+        skipped = flagged_voices[self._max_voice_prompts :]
+        if skipped:
+            logger.warning(
+                "Skipping {count} warm-up voice(s) for model '{model_id}' beyond the Voice "
+                "Prompt cache capacity ({capacity}): {voice_ids}",
+                count=len(skipped),
+                model_id=model_info.id,
+                capacity=self._max_voice_prompts,
+                voice_ids=", ".join(voice.id for voice in skipped),
+            )
         await engine.warmup(voices=model_voices)
 
         return CachedTtsEngine(

@@ -6,6 +6,7 @@ lookups from it. A Wyoming Describe and the Engine Manager stand in for the
 client-facing and startup-warming ends of the wiring.
 """
 
+import unittest.mock
 from pathlib import Path
 
 import pytest
@@ -145,6 +146,59 @@ models:
         assert [voice.id for voice in storage.get_voices()] == ["served-aidar"]
         assert storage.get_voice("hidden-ghost") is None
 
+    def test_a_disabled_model_flagged_for_warmup_is_reported_and_stays_cold(
+        self, tmp_path, monkeypatch
+    ):
+        """A warm-up flag on a disabled Model Info is named and then dropped."""
+        body = """
+models:
+  served:
+    engine_type: silero
+    languages: [ru]
+    warmup: true
+  hidden:
+    engine_type: silero
+    languages: [de]
+    enabled: false
+    warmup: true
+"""
+        settings = settings_from_config(tmp_path, body, monkeypatch)
+
+        with unittest.mock.patch("src.config.logger.warning") as warning:
+            storage = storage_from_settings(settings)
+
+        warning.assert_called_once()
+        assert "hidden" in str(warning.call_args)
+        assert [model.id for model in storage.get_model_infos()] == ["served"]
+
+    def test_a_consistent_configuration_reports_no_warmup_contradiction(
+        self, tmp_path, monkeypatch
+    ):
+        """An enabled warmed Model and a Voice with Reference Audio need no warning."""
+        body = """
+models:
+  served:
+    engine_type: silero
+    languages: [ru]
+    warmup: true
+    voices:
+      - name: aidar
+        ref_audio: data/voice_profiles/aidar.mp3
+        warmup: true
+  cold:
+    engine_type: silero
+    languages: [en]
+    voices:
+      - name: henry
+"""
+        settings = settings_from_config(tmp_path, body, monkeypatch)
+
+        with unittest.mock.patch("src.config.logger.warning") as warning:
+            storage = storage_from_settings(settings)
+
+        warning.assert_not_called()
+        assert [model.id for model in storage.get_model_infos()] == ["served", "cold"]
+
     async def test_a_disabled_models_languages_are_not_advertised(self, tmp_path, monkeypatch):
         """The Wyoming Info is built only from served Voices and their Model Infos."""
         body = """
@@ -247,6 +301,7 @@ models:
     warmup: true
     voices:
       - name: aidar
+        ref_audio: data/voice_profiles/aidar.mp3
         warmup: true
       - name: baya
   lazy:

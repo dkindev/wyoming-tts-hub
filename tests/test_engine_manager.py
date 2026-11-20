@@ -1,9 +1,10 @@
 import asyncio
+import unittest.mock
 
 import pytest
 
 from src.tts.engine_manager import CLEANER_INTERVAL_SECONDS, TtsEngineManager
-from src.tts.models import BackendType, TextFormat
+from src.tts.models import BackendType, TextFormat, Voice
 from tests.helpers import (
     FakeDataStorage,
     FakeEngineFactory,
@@ -125,9 +126,21 @@ class TestWarmup:
         eager_engine = make_engine("eager")
         other_engine = make_engine("other")
         voices = [
-            make_voice(voice_id="eager-anna", name="anna", model="eager", warmup=True),
+            make_voice(
+                voice_id="eager-anna",
+                name="anna",
+                model="eager",
+                ref_audio="anna.wav",
+                warmup=True,
+            ),
             make_voice(voice_id="eager-not-flagged", name="not_flagged", model="eager"),
-            make_voice(voice_id="other-boris", name="boris", model="other", warmup=True),
+            make_voice(
+                voice_id="other-boris",
+                name="boris",
+                model="other",
+                ref_audio="boris.wav",
+                warmup=True,
+            ),
         ]
         manager, _, _ = make_manager(
             models=[eager, other],
@@ -141,11 +154,59 @@ class TestWarmup:
         assert [voice.id for voice in eager_engine.warmup_voices[0]] == ["eager-anna"]
         assert [voice.id for voice in other_engine.warmup_voices[0]] == ["other-boris"]
 
+    async def test_warmup_reports_models_left_cold_by_the_model_cache_capacity(self):
+        """Warmed Models beyond the cache capacity are named; the server still boots."""
+        engines = {model_id: make_engine(model_id) for model_id in ("first", "second", "third")}
+        manager, _, _ = make_manager(
+            models=[make_model_info(id=model_id, warmup=True) for model_id in engines],
+            engines=engines,
+            cache_capacity=1,
+        )
+
+        with unittest.mock.patch("src.tts.engine_manager.logger.warning") as warning:
+            await manager.warmup()
+        await manager.close()
+
+        warning.assert_called_once()
+        assert "second" in str(warning.call_args)
+        assert "third" in str(warning.call_args)
+        assert [engine.warmup_count for engine in engines.values()] == [1, 0, 0]
+
+    async def test_warmup_voice_without_reference_audio_is_reported_and_skipped(self):
+        """A flagged Voice with no Reference Audio has no Voice Prompt to build."""
+        no_reference = Voice(
+            id="eager-noref",
+            name="noref",
+            speaker="noref",
+            model_id="eager",
+            warmup=True,
+        )
+        engine = make_engine("eager")
+        manager, _, _ = make_manager(
+            models=[make_model_info(id="eager", warmup=True)],
+            engines={"eager": engine},
+            voices=[no_reference],
+        )
+
+        with unittest.mock.patch("src.tts.engine_manager.logger.warning") as warning:
+            await manager.warmup()
+        await manager.close()
+
+        warning.assert_called_once()
+        assert "eager-noref" in str(warning.call_args)
+        assert engine.warmup_voices == [[]]
+
     async def test_warmup_slices_voices_to_prompt_cache_capacity(self):
         """No more than `max_voice_prompts` Voices are passed for a model."""
         engine = make_engine()
         voices = [
-            make_voice(voice_id=f"eager-voice-{i}", name=f"voice_{i}", model="eager", warmup=True)
+            make_voice(
+                voice_id=f"eager-voice-{i}",
+                name=f"voice_{i}",
+                model="eager",
+                ref_audio=f"voice_{i}.wav",
+                warmup=True,
+            )
             for i in range(3)
         ]
         manager, _, _ = make_manager(
@@ -163,6 +224,35 @@ class TestWarmup:
             "eager-voice-1",
         ]
 
+    async def test_warmup_reports_voices_skipped_by_the_prompt_cache_capacity(self):
+        """Excess warm-up Voices for one Model are reported once, with the skip count."""
+        engine = make_engine("eager")
+        voices = [
+            make_voice(
+                voice_id=f"eager-v{i}",
+                name=f"v{i}",
+                model="eager",
+                ref_audio=f"v{i}.wav",
+                warmup=True,
+            )
+            for i in range(3)
+        ]
+        manager, _, _ = make_manager(
+            models=[make_model_info(id="eager", warmup=True)],
+            engines={"eager": engine},
+            voices=voices,
+            max_voice_prompts=1,
+        )
+
+        with unittest.mock.patch("src.tts.engine_manager.logger.warning") as warning:
+            await manager.warmup()
+        await manager.close()
+
+        warning.assert_called_once()
+        assert "eager" in str(warning.call_args)
+        assert "2" in str(warning.call_args)
+        assert [voice.id for voice in engine.warmup_voices[0]] == ["eager-v0"]
+
     async def test_warmup_slices_voices_per_model_to_prompt_cache_capacity(self):
         """The prompt-cache capacity limits each model's Voices, not all models' pooled."""
         # "second" comes before "first" in the warm-up order, so a pooled slice
@@ -172,10 +262,22 @@ class TestWarmup:
         second_engine = make_engine("second")
         first_engine = make_engine("first")
         voices = [
-            make_voice(voice_id=f"second-voice-{i}", name=f"s_{i}", model="second", warmup=True)
+            make_voice(
+                voice_id=f"second-voice-{i}",
+                name=f"s_{i}",
+                model="second",
+                ref_audio=f"s_{i}.wav",
+                warmup=True,
+            )
             for i in range(2)
         ] + [
-            make_voice(voice_id=f"first-voice-{i}", name=f"f_{i}", model="first", warmup=True)
+            make_voice(
+                voice_id=f"first-voice-{i}",
+                name=f"f_{i}",
+                model="first",
+                ref_audio=f"f_{i}.wav",
+                warmup=True,
+            )
             for i in range(2)
         ]
         manager, _, _ = make_manager(
@@ -211,7 +313,13 @@ class TestWarmup:
         healthy = make_model_info(id="healthy", warmup=True)
         healthy_engine = make_engine("healthy")
         voices = [
-            make_voice(voice_id="broken-anna", name="anna", model="broken", warmup=True),
+            make_voice(
+                voice_id="broken-anna",
+                name="anna",
+                model="broken",
+                ref_audio="anna.wav",
+                warmup=True,
+            ),
         ]
         manager, _, _ = make_manager(
             models=[broken, healthy],
@@ -226,6 +334,32 @@ class TestWarmup:
         await manager.close()
 
         assert healthy_engine.warmup_count == 1
+
+    async def test_warmup_reports_no_contradiction_for_a_consistent_configuration(self):
+        """Warmed Models and Voices within both caches need no warning."""
+        engine = make_engine("eager")
+        manager, _, _ = make_manager(
+            models=[make_model_info(id="eager", warmup=True)],
+            engines={"eager": engine},
+            voices=[
+                make_voice(
+                    voice_id="eager-anna",
+                    name="anna",
+                    model="eager",
+                    ref_audio="anna.wav",
+                    warmup=True,
+                )
+            ],
+            cache_capacity=2,
+            max_voice_prompts=2,
+        )
+
+        with unittest.mock.patch("src.tts.engine_manager.logger.warning") as warning:
+            await manager.warmup()
+        await manager.close()
+
+        warning.assert_not_called()
+        assert [voice.id for voice in engine.warmup_voices[0]] == ["eager-anna"]
 
     async def test_warmup_does_nothing_when_models_already_loaded(self):
         """Warmup is a no-op once the manager holds engines."""
