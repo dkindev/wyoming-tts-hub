@@ -405,7 +405,15 @@ class FakeDataStorage(DataStorage):
         return self._voice_normalizations.get(f"{voice_id}__{text_format.value}__{language}")
 
 
-def make_hub(*, engine, middlewares, storage, frame_duration=50, engine_manager=None):
+def make_hub(
+    *,
+    engine,
+    middlewares,
+    storage,
+    frame_duration=50,
+    engine_manager=None,
+    max_concurrent_sentences_per_model=3,
+):
     """Return a TTS Engine Hub wired to fakes around the given engine.
 
     Framing is the default test wiring, placed outside `middlewares` so they work on
@@ -417,6 +425,7 @@ def make_hub(*, engine, middlewares, storage, frame_duration=50, engine_manager=
         chain.insert(0, FramingMiddleware(frame_duration=frame_duration).invoke)
 
     return TtsEngineHub(
+        max_concurrent_sentences_per_model=max_concurrent_sentences_per_model,
         middlewares=chain,
         engine_manager=(
             engine_manager

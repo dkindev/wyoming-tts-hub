@@ -136,6 +136,7 @@ async def main():
     ]
 
     engine_hub = TtsEngineHub(
+        max_concurrent_sentences_per_model=settings.max_concurrent_sentences_per_model,
         middlewares=middlewares,
         engine_manager=engine_manager,
         data_storage=data_storage,

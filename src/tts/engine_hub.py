@@ -17,10 +17,12 @@ from src.tts.models import (
 class TtsEngineHub:
     def __init__(
         self,
+        max_concurrent_sentences_per_model: int,
         middlewares: list[MiddlewareType],
         engine_manager: TtsEngineManager,
         data_storage: DataStorage,
     ):
+        self._max_concurrent_sentences_per_model = max_concurrent_sentences_per_model
         self._middlewares = middlewares
         self._engine_manager = engine_manager
         self._data_storage = data_storage
@@ -158,7 +160,7 @@ class TtsEngineHub:
         context: SynthesisContext,
         engine_context: TtsEngineContext,
     ) -> AsyncIterator[TtsResult]:
-        sentence_queue = asyncio.Queue(maxsize=3)
+        sentence_queue = asyncio.Queue(maxsize=self._max_concurrent_sentences_per_model)
         active_tasks = set()
 
         producer_task = asyncio.create_task(

@@ -242,6 +242,7 @@ async def synthesize_and_read(settings: Settings) -> StreamedRequest:
         data_storage=storage,
     )
     hub = TtsEngineHub(
+        max_concurrent_sentences_per_model=settings.max_concurrent_sentences_per_model,
         middlewares=[
             FramingMiddleware(frame_duration=settings.frame_duration).invoke,
             ResolveLanguageMiddleware().invoke,
