@@ -70,11 +70,11 @@ uv run --with "wyoming[http]" python -m wyoming.http.tts_server --uri tcp://127.
 
 What a client sees when it connects:
 
-- **Voices** are named `<model id>-<voice name>`, so the Model Info `silero_ru`
+- A **Voice**'s id is `<model id>-<voice name>`, so the **Model Info** `silero_ru`
   speaking as `aidar` is offered as `silero_ru-aidar`.
 - **Languages** come from the Model Info, not the Voice. Every Voice of a Model
   Info is advertised with that Model Info's declared Languages.
-- **Only enabled Model Infos are offered** — a Model Info declared with
+- **Only Enabled Model Infos are offered** — a Model Info declared with
   `enabled: false` contributes no Voices at all.
 - **Discovery** is advertised over zeroconf as `wyoming-tts-hub`. Set `zeroconf`
   to an empty string to turn it off.
@@ -146,9 +146,9 @@ Each key under `models:` (e.g. `silero_ru`) is the model's id, and names a **Mod
 | `voices` | No | none | The voices this model speaks with |
 
 A Model Info is served when its `enabled` field is true, which is the default.
-Setting `enabled: false` keeps the entry in the file while contributing no Voice,
-no Language, no engine load and no download, so a checkpoint can be staged without
-being fetched on a fresh boot. Set `enabled: true` when you want to serve it.
+Setting `enabled: false` keeps the entry in the file while contributing no engine
+load and no download, so a checkpoint can be staged without being fetched on a
+fresh boot. Set `enabled: true` when you want to serve it.
 
 `warmup: true` (default `false`) preloads an enabled Model Info at startup, up to
 `max_models` of them; every other served model loads on the first request for it.
@@ -248,7 +248,7 @@ Each voice entry has the following fields:
 
 | Field | Required | Default | Description |
 |-------|----------|---------|-------------|
-| `name` | Yes | — | Voice name, and the second half of the voice id |
+| `name` | Yes | — | Voice name |
 | `speaker` | No | the voice name | The preset Speaker a Silero or Qwen3-TTS CustomVoice model selects |
 | `ref_audio` | No | — | Reference Audio for a Qwen3-TTS Base Voice — a local path or URL. Synthesis fails without it |
 | `ref_text` | No | — | The words spoken in the Reference Audio. Without it, cloning uses the speaker embedding alone and quality is reduced |

@@ -134,6 +134,11 @@ def engine_families_section() -> str:
     return README.read_text().split("#### TTS Engine families", 1)[1].split("\n####", 1)[0]
 
 
+def connecting_section() -> str:
+    """The Connecting a client subsection, up to the next top-level section."""
+    return README.read_text().split("### Connecting a client", 1)[1].split("\n## ", 1)[0]
+
+
 def load_example(
     monkeypatch,
     tmp_path: Path,
@@ -525,15 +530,67 @@ class TestShippedSileroExample:
             assert model_info.upstream_id == upstream_id
 
 
+class TestConnectingSectionSingleHome:
+    """The client-facing view states each discovery fact once, here."""
+
+    def test_languages_from_the_model_info_are_stated_once(self):
+        """A client learns Languages from discovery, not from a Voice's own fields."""
+        readme = " ".join(README.read_text().split())
+        connecting = " ".join(connecting_section().split())
+        voices = " ".join(voices_section().split())
+        intro = " ".join(models_intro().split())
+
+        assert "come from the Model Info, not the Voice" in connecting
+        assert readme.count("come from the Model Info, not the Voice") == 1
+        assert "come from the Model Info" not in voices
+        assert "come from the Model Info" not in intro
+
+    def test_enabled_only_discovery_is_stated_once(self):
+        """Only Enabled Model Infos are offered; the cost of disabling is config detail."""
+        readme = " ".join(README.read_text().split())
+        connecting = " ".join(connecting_section().split())
+        voices = " ".join(voices_section().split())
+
+        assert "Only Enabled Model Infos are offered" in connecting
+        assert readme.count("Only Enabled Model Infos are offered") == 1
+        assert "contributes no Voices at all" in connecting
+        assert readme.count("contributes no Voices at all") == 1
+        assert "advertis" not in voices
+        assert "contributes no Voices" not in voices
+
+    def test_zeroconf_and_error_detail_stay_in_the_connecting_section(self):
+        """Discovery transport and error verbosity belong to the client-facing view."""
+        section = " ".join(connecting_section().split())
+
+        assert "zeroconf" in section
+        assert "`wyoming-tts-hub`" in section
+        assert "Set `zeroconf` to an empty string to turn it off" in section
+        assert "`env_type` is `development`" in section
+        assert "`production`" in section
+        assert "Internal Server Error" in section
+
+    def test_the_prose_names_glossary_terms_and_keeps_the_tested_headings(self):
+        """A client reads about a Voice on a Model Info, under the existing headings."""
+        section = " ".join(connecting_section().split())
+
+        assert "A **Voice**'s id is" in section
+        assert "**Model Info**" in section
+        assert "### Models" in README.read_text()
+        assert "### Voices" in README.read_text()
+
+
 class TestVoicesSectionSingleHome:
     """The Voices reference states each fact once, in the one home that keeps it."""
 
     def test_the_voice_id_form_lives_only_in_the_connecting_section(self):
         """The id form is shown where a client meets it, not beside the Voice fields."""
         section = " ".join(voices_section().split())
+        connecting = " ".join(connecting_section().split())
 
         assert f"`{VOICE_ID_FORM}`" not in section
-        assert f"`{VOICE_ID_FORM}`" in README.read_text()
+        assert "voice id" not in section
+        assert connecting.count(f"`{VOICE_ID_FORM}`") == 1
+        assert README.read_text().count(f"`{VOICE_ID_FORM}`") == 1
 
     def test_the_speaker_default_is_not_repeated_in_prose(self):
         """The row carries the default; the prose does not restate it."""
@@ -552,8 +609,9 @@ class TestModelsSectionSingleHome:
         """A disabled Model Info is explained in one paragraph, with what it costs."""
         intro = " ".join(models_intro().split())
 
-        assert intro.count("no Voice, no Language, no engine load and no download") == 1
+        assert intro.count("no engine load and no download") == 1
         assert "enabled: false" in intro
+        assert "no Voice, no Language" not in intro
 
     def test_the_warmup_paragraph_names_the_max_models_bound_once(self):
         """Warm-up is explained once, with the cap on how many Model Infos it preloads."""
