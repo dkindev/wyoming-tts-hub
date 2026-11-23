@@ -97,22 +97,22 @@ def warn_unreachable_prompts(settings: NormalizationSettings, data_storage: Data
 
 
 def validate_prompt_references(settings: Settings, data_storage: DataStorage) -> None:
-    """Refuse a reference to a prompt id the `prompts` registry does not declare.
+    """Refuse a reference to a prompt id the storage holds no Prompt for.
 
     Both homes of a reference are checked in one pass — the server-wide
     normalization settings and a Voice's normalization in config.yml — so one
     error names every offender rather than failing at the first: an operator
-    fixing a typo should see all of them at once.
+    fixing a typo should see all of them at once. The Prompts themselves are read
+    from storage, which startup has already populated from the config registry.
 
     This is not the same as a request that resolves no prompt at all. There, no
     reference was made — nothing was configured for that Language — and that stays
     a quiet "normalization off" rather than an error.
     """
-    registry = settings.prompts
     offenders: list[str] = []
 
     def check(prompt_id: str | None, reference: str) -> None:
-        if prompt_id is not None and prompt_id not in registry:
+        if prompt_id is not None and data_storage.get_prompt(prompt_id) is None:
             offenders.append(f"{reference} references '{prompt_id}'")
 
     for text_format, format_settings in (

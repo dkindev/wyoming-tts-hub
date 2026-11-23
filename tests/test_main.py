@@ -23,6 +23,7 @@ from src.config import (
     PromptConfig,
     Settings,
     TextFormatNormalizationSettings,
+    models_to_predefined_data,
 )
 from src.main import (
     create_openai_client,
@@ -30,6 +31,7 @@ from src.main import (
     validate_prompt_references,
     warn_unreachable_prompts,
 )
+from src.tts.data_storage import InMemoryDataStorage
 from src.tts.models import NormalizationType, Prompt, TextFormat, VoiceNormalization
 from tests.helpers import FakeDataStorage, make_model_info
 
@@ -139,12 +141,13 @@ class TestWarnUnreachablePrompts:
 
 
 class TestValidatePromptReferences:
-    """A reference to a prompt id the registry does not declare fails startup.
+    """A reference to a prompt id the storage holds no Prompt for fails startup.
 
     Both homes of a reference are checked in one pass — the server-wide
     normalization settings and a Voice's normalization, both in config.yml — so
     one error names every offender rather than failing at the first: an operator
-    fixing a typo should see all of them at once.
+    fixing a typo should see all of them at once. By validation time storage, not
+    the config registry, is what declares a Prompt by id.
     """
 
     @staticmethod
@@ -157,6 +160,11 @@ class TestValidatePromptReferences:
                 ssml=TextFormatNormalizationSettings(prompts=ssml),
             ),
         )
+
+    @staticmethod
+    def prompt(prompt_id="ru_text"):
+        """A Prompt the storage holds under this id."""
+        return Prompt(id=prompt_id, text="t", model="m")
 
     @staticmethod
     def voice_normalization(
@@ -172,28 +180,64 @@ class TestValidatePromptReferences:
         )
 
     def test_references_that_resolve_do_not_raise(self):
+        settings = self.settings(text={"ru": "ru_text"})
+        storage = FakeDataStorage(
+            prompts=[self.prompt()],
+            voice_normalizations=[self.voice_normalization("ru_text")],
+        )
+
+        assert validate_prompt_references(settings, storage) is None
+
+    def test_a_prompt_declared_only_in_storage_resolves(self):
+        """The check reads storage: a Prompt held there resolves with no config entry.
+
+        Startup has already translated the config registry into the storage's Prompts,
+        so storage — not the registry the operator wrote — is what declares an id.
+        """
+        settings = self.settings(text={"ru": "ru_text"})
+        storage = FakeDataStorage(prompts=[self.prompt()])
+
+        assert validate_prompt_references(settings, storage) is None
+
+    def test_a_valid_config_registry_starts_cleanly(self):
+        """The registry startup translates into storage satisfies the references it declares."""
         settings = self.settings(
             registry={"ru_text": PromptConfig(text="t", model="m")},
             text={"ru": "ru_text"},
         )
-        storage = FakeDataStorage(voice_normalizations=[self.voice_normalization("ru_text")])
+        storage = InMemoryDataStorage(models_to_predefined_data(settings.models, settings.prompts))
 
         assert validate_prompt_references(settings, storage) is None
 
-    def test_an_unknown_language_level_id_fails_naming_where_it_is(self):
-        settings = self.settings(text={"ru": "ghost"})
+    def test_a_prompt_declared_only_in_the_registry_does_not_resolve(self):
+        """A config entry alone does not declare a Prompt; storage must hold it."""
+        settings = self.settings(
+            registry={"ru_text": PromptConfig(text="t", model="m")},
+            text={"ru": "ru_text"},
+        )
 
         with pytest.raises(ValueError) as exc_info:
             validate_prompt_references(settings, FakeDataStorage())
 
         message = str(exc_info.value)
         assert "normalization.text.prompts.ru" in message
+        assert "ru_text" in message
+
+    def test_an_unknown_language_level_id_fails_naming_where_it_is(self):
+        settings = self.settings(text={"ru": "ghost"})
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_prompt_references(settings, FakeDataStorage(prompts=[self.prompt()]))
+
+        message = str(exc_info.value)
+        assert "normalization.text.prompts.ru" in message
         assert "ghost" in message
 
     def test_an_unknown_voice_id_fails_naming_where_it_is(self):
-        settings = self.settings(registry={"ru_text": PromptConfig(text="t", model="m")})
+        settings = self.settings()
         storage = FakeDataStorage(
-            voice_normalizations=[self.voice_normalization("ghost", voice_id="silero_ru-aidar")]
+            prompts=[self.prompt()],
+            voice_normalizations=[self.voice_normalization("ghost", voice_id="silero_ru-aidar")],
         )
 
         with pytest.raises(ValueError) as exc_info:
@@ -205,7 +249,10 @@ class TestValidatePromptReferences:
 
     def test_every_offender_is_named_in_one_error(self):
         settings = self.settings(text={"ru": "ghost-a"}, ssml={"en": "ghost-b"})
-        storage = FakeDataStorage(voice_normalizations=[self.voice_normalization("ghost-c")])
+        storage = FakeDataStorage(
+            prompts=[self.prompt()],
+            voice_normalizations=[self.voice_normalization("ghost-c")],
+        )
 
         with pytest.raises(ValueError) as exc_info:
             validate_prompt_references(settings, storage)
@@ -220,6 +267,13 @@ class TestValidatePromptReferences:
             "ghost-c",
         ):
             assert offender in message, f"{offender} missing from: {message}"
+
+    def test_no_reference_means_normalization_off(self):
+        """A normalization with no prompt id is not an offender, even with no Prompts."""
+        settings = self.settings()
+        storage = FakeDataStorage(voice_normalizations=[self.voice_normalization(None)])
+
+        assert validate_prompt_references(settings, storage) is None
 
 
 COMMAND = "wyoming-tts-hub"
