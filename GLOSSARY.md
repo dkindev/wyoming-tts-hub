@@ -21,21 +21,18 @@ _Avoid_: Speech generator, voice synthesizer
 
 **Model Info**:
 A named, language-specific model belonging to exactly one **TTS Engine**,
-declaring its `engine_type`, the **Languages** it supports, whether it may be
-asked to synthesize without one (`language_auto_detected`), and whether it accepts
-SSML (`ssml_supported`).
+declaring the **Languages** it supports, whether it may be asked to synthesize
+without one, and whether it accepts SSML.
 _Avoid_: Neural network, PyTorch model
 
 **Upstream Id**:
 The name a **Model Info** uses to fetch its artifact from its **TTS Engine**'s
-upstream source, which may differ from the Model Info's local `id`. An absent,
-null, empty, or whitespace-only value means the local `id` is used. Clients,
-`enabled`, `warmup`, logs, and operator-facing errors always use the local `id`.
+upstream source. It may differ from the local id, and an absent Upstream Id means
+the local id is used; clients address the **Model Info** by that local id.
 _Avoid_: model id, remote id (when meaning the local identity)
 
 **Enabled Model Info**:
-A **Model Info** that the running instance serves, because its `enabled` flag is
-true (the default). No other switch selects what is served.
+A **Model Info** that the running instance serves.
 _Avoid_: Active Model Info, loaded model, warmed-up model
 
 ### Voices
@@ -56,8 +53,7 @@ _Avoid_: Speaker (when meaning a named voice)
 
 **Reference Audio**:
 The audio a **Voice** carries as the source of its timbre for a cloning **TTS
-Engine**, kept under `data/voice_profiles/`. It is input to a **Voice Prompt**,
-not audio that is played back.
+Engine**. It is input to a **Voice Prompt**, not audio that is played back.
 _Avoid_: voice sample, reference clip, sample
 
 **Voice Prompt**:
@@ -66,12 +62,11 @@ stands in for that **Voice** during cloning synthesis. It is not an LLM **Prompt
 and carries no instruction text.
 _Avoid_: Prompt, clone prompt, voice embedding
 
-**Voice Prompt warm-up**:
-The pre-building of a **Voice**'s **Voice Prompt** at engine warm-up, before any
-request needs it, selected by the **Voice**'s `warmup` flag. Only
-a **Voice** with **Reference Audio** has a **Voice Prompt** to warm, the warmed
-set is capped by `max_voice_prompts`, and a prompt build that fails is skipped
-without stopping warm-up.
+**Voice Prompt Warm-up**:
+The pre-building of a **Voice**'s **Voice Prompt** at engine warm-up, before
+synthesis begins. Only a **Voice** with **Reference Audio** has a **Voice Prompt**
+to warm, the warmed set is capped, and a build that fails is skipped without
+stopping warm-up.
 _Avoid_: voice preloading, prompt warmup
 
 **VoiceNormalization**:
@@ -81,22 +76,18 @@ settings, linking a **Voice** to a normalization type and optionally to a reusab
 _Avoid_: Normalization override, voice normalisation config
 
 **Prompt**:
-A reusable LLM prompt definition declared in the `prompts` registry in `config.yml`,
-keyed by id and retrieved by id when a normalization names it, specifying the
-instruction text and which LLM model to use for LLM-based **Text Normalization**.
-Server-wide per-Language prompts and **VoiceNormalizations** name that id — a
-**Voice**'s reference taking precedence for its request — and the **Prompt** is
-unrelated to a **Voice Prompt**, which conditions a cloning **TTS Engine** on
-**Reference Audio**.
+A reusable instruction for LLM-based **Text Normalization**, referenced by id by a
+**VoiceNormalization** or a server-wide per-**Language** default. It is unrelated
+to a **Voice Prompt**, which conditions a cloning **TTS Engine** on **Reference
+Audio**.
 _Avoid_: LLM instruction, Voice Prompt
 
 ### Language and text
 
 **Language**:
 A spoken-language code (e.g. `ru`, `en`) that a **Model Info** declares it
-supports. A Wyoming client may send one; `language_auto_detected` means exactly
-"this **Model Info** may be asked to synthesize without a **Language**", and
-nothing is detected on the server's behalf.
+supports. A Wyoming client may send one, and nothing is detected on the server's
+behalf.
 _Avoid_: locale, locale string
 
 **Text Format**:
@@ -119,8 +110,8 @@ _Avoid_: Segment, fragment
 ### Audio
 
 **Chunk**:
-Raw PCM audio produced by a **TTS Engine** for streaming over the Wyoming
-protocol, before Audio Post-processing.
+Audio produced by a **TTS Engine** for streaming over the Wyoming protocol, before
+Audio Post-processing.
 _Avoid_: Audio packet, byte fragment, PCM segment
 
 **Frame**:
@@ -129,35 +120,26 @@ Audio Post-processing step and sent to a Wyoming client.
 _Avoid_: Packet, block, window
 
 **Audio Post-processing**:
-The middleware applied to a **Chunk** stream after a **TTS Engine** synthesizes
-it, running in reverse middleware order from the terminal synthesis outwards.
-Framing is its final step, splitting each **Chunk** into **Frames**; without the
-framing middleware, the **TTS Engine Hub** emits raw **Chunks**.
+The processing applied to a **Chunk** stream after a **TTS Engine** synthesizes
+it, before the audio reaches a client. Framing is its final step, splitting each
+**Chunk** into **Frames**; without framing, the **TTS Engine Hub** sends the
+**Chunks** as they are.
 _Avoid_: Audio pipeline, post-processing (alone)
 
 ## Relationships
 
 - A **TTS Engine Hub** aggregates one or more **TTS Engines**, and coordinates
-  warmup and shutdown across them
-- A **TTS Engine** owns one or more **Model Infos**; a **Model Info** belongs to
-  exactly one **TTS Engine**
+  warm-up and shutdown across them
+- A **TTS Engine** owns one or more **Model Infos**
 - A **Model Info** supports one or more **Speakers** and one or more **Languages**
 - A **Speaker** belongs to exactly one **Model Info**, and within that **Model
   Info** may be referenced by one or more **Voices**
-- A **Voice** references exactly one **Model Info** and either exactly one
-  **Speaker** or a **Reference Audio**; the language of its speech is derived from
-  the **Model Info**
-- A cloning **TTS Engine** builds a **Voice Prompt** from a **Voice**'s
-  **Reference Audio**
-- A **Voice** selected for **Voice Prompt warm-up** — by its `warmup` flag —
-  has its **Voice Prompt** built when its engine warms; a **Voice** without
-  **Reference Audio** has no Voice Prompt to warm
-- A **Voice** has zero or more **VoiceNormalizations**; a **Prompt** is referenced
-  by zero or more **VoiceNormalizations**. Both those references and server-wide
-  per-Language prompts name a **Prompt** by the id it is declared under in the one
-  `prompts` registry in `config.yml`, and it is retrieved by id when the
-  normalization calls for it; a **Voice**'s reference takes precedence over a
-  server-wide one
+- The language of a **Voice**'s speech is derived from its **Model Info**
+- A **Voice**'s **Voice Prompt Warm-up** requires its **Model Info** to be warmed
+  at startup; otherwise the **Voice** builds its **Voice Prompt** on first use
+  like any other
+- A **Voice** has zero or more **VoiceNormalizations**, whose **Prompt** reference
+  takes precedence over a server-wide per-**Language** default
 - A **Model Info**'s declared **Languages** are the source of truth advertised
   for its **Voices**
 - The **TTS Engine Hub** splits text into **Sentences** so each stays within the
@@ -167,28 +149,24 @@ _Avoid_: Audio pipeline, post-processing (alone)
 - A **TTS Engine** synthesizes each **Sentence** into one or more **Chunks**,
   which Audio Post-processing transforms before they are streamed over the
   Wyoming protocol
-- Audio Post-processing applies middleware after synthesis, so a middleware sees
-  the **Chunks** of those inside it and the **Frames** of those outside it
-- A **Frame** is a view over a slice of a **Chunk**, sized by the configured frame
-  duration, produced by Audio Post-processing's final framing step
-- A **Model Info** is loaded on the first synthesis request for it, unless its
-  `warmup` flag pre-warms it at startup; only an **Enabled Model Info** can be
-  warmed
+- A **Frame**'s duration is configured, not negotiated with a client
+- A **Model Info** is loaded on the first synthesis request for it, unless it is
+  warmed at startup; only an **Enabled Model Info** can be warmed
 - Only the **Voices** of **Enabled Model Infos** are advertised over the Wyoming
   protocol, plus their per-**Model Info** **Languages**
 - A **Text Format** is chosen per request rather than advertised: the Wyoming
   protocol announces a **Voice**, its **Languages** and its speakers, and says
   nothing about **Text Formats**
-- A **Model Info** that does not declare SSML support (`ssml_supported`) refuses
-  an SSML request; plain text is always accepted
+- A **Model Info** that does not declare SSML support refuses an SSML request;
+  plain text is always accepted
 - A **Language** sent by a client is validated against the selected **Model
   Info**'s declared **Languages**, and the request is refused on a mismatch
 - An omitted **Language** is filled in from the **Model Info**'s sole declared
-  **Language**, but only when that **Model Info** declares exactly one and does
-  not auto-detect
-- A **Model Info** declaring several **Languages** and no
-  `language_auto_detected` has neither a **Language** to fill in nor one to
-  invent, so a request reaching it without one is refused with an error naming
-  the **Model Info** and every declared **Language**
+  **Language**, but only when that **Model Info** declares exactly one and
+  permits synthesis without one
+- A **Model Info** declaring several **Languages** and not permitting synthesis
+  without one has neither a **Language** to fill in nor one to invent, so a
+  request reaching it without one is refused with an error naming the **Model
+  Info** and every declared **Language**
 - A **VoiceNormalization** overrides the server-wide normalization default for
   its **Voice**, **Text Format** and **Language** combination

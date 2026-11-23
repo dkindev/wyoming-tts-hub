@@ -283,34 +283,32 @@ class TestPromptRegistryDocumentation:
 
 
 class TestPromptGlossary:
-    """The glossary names the one registry and both ways into it."""
+    """The glossary defines a Prompt as domain vocabulary, not a config lookup."""
 
-    def test_the_entry_says_prompts_live_in_a_registry_keyed_by_id(self):
-        entry = " ".join(glossary_entry("Prompt").split())
-
-        assert "config.yml" in entry
-        assert "registry" in entry
-        assert "id" in entry
-
-    def test_the_relationships_say_both_references_use_the_registry(self):
-        relationships = GLOSSARY.read_text().split("## Relationships", 1)[1]
-
-        assert "VoiceNormalizations" in relationships
-        assert "registry" in relationships
-
-    def test_the_entry_describes_retrieval_by_id_not_a_config_lookup(self):
-        """A normalization retrieves a Prompt by id; it does not read the config registry."""
+    def test_the_entry_defines_a_reusable_instruction_referenced_by_id(self):
         entry = flat_glossary_entry("Prompt")
 
-        assert "retrieved by id" in entry
-        assert "in that registry" not in entry
+        assert "reusable instruction" in entry
+        assert "LLM-based **Text Normalization**" in entry
+        assert "referenced by id" in entry
 
-    def test_the_relationship_describes_retrieval_by_id_not_a_config_lookup(self):
-        """The VoiceNormalization relationship says how a named Prompt is obtained."""
+    def test_the_entry_names_no_config_file_registry_or_retrieval(self):
+        """Where the registry lives is configuration, not domain vocabulary."""
+        entry = flat_glossary_entry("Prompt")
+
+        assert "config.yml" not in entry
+        assert "registry" not in entry
+        assert "keyed by" not in entry
+        assert "retrieved by id" not in entry
+
+    def test_the_relationships_keep_the_precedence_rule_without_the_registry(self):
         relationships = glossary_relationships()
 
-        assert "retrieved by id" in relationships
-        assert "name a **Prompt** by id in the same" not in relationships
+        assert "VoiceNormalizations" in relationships
+        assert "takes precedence" in relationships
+        assert "server-wide per-**Language** default" in relationships
+        assert "registry" not in relationships
+        assert "config.yml" not in relationships
 
     def test_both_entries_keep_the_llm_prompt_and_voice_prompt_distinction(self):
         """Recording retrieval must not blur the LLM Prompt with the Voice Prompt."""
@@ -328,14 +326,16 @@ class TestPromptGlossary:
 
 
 class TestRewiredGlossary:
-    """The glossary follows config.yml, not the settings it replaced."""
+    """The glossary describes the domain, not the settings that select it."""
 
-    def test_the_served_model_term_matches_the_enabled_field(self):
+    def test_the_served_model_term_is_defined_by_serving_not_a_field(self):
         glossary = GLOSSARY.read_text()
+        entry = flat_glossary_entry("Enabled Model Info")
 
         assert "**Enabled Model Info**:" in glossary
         assert "**Active Model Info**:" not in glossary
-        assert "`enabled`" in glossary_entry("Enabled Model Info")
+        assert "serves" in entry
+        assert "`enabled`" not in entry
 
     def test_no_term_is_defined_by_a_deleted_setting(self):
         definitions = GLOSSARY.read_text().split("## Relationships", 1)[0]
@@ -351,33 +351,66 @@ class TestRewiredGlossary:
         for retired in RETIRED_MODEL_SETTINGS:
             assert retired not in relationships
 
-    def test_voice_prompt_warmup_is_selected_by_the_voice_flag(self):
-        entry = " ".join(glossary_entry("Voice Prompt warm-up").split())
+    def test_no_definition_names_a_setting_config_file_or_path(self):
+        """A glossary definition says what a term is, not where its setting lives."""
+        definitions = GLOSSARY.read_text().split("## Relationships", 1)[0]
+        banned = (
+            "`engine_type`",
+            "`ssml_supported`",
+            "`language_auto_detected`",
+            "`enabled`",
+            "`warmup`",
+            "`max_voice_prompts`",
+            "config.yml",
+            "registry",
+            "keyed by",
+            "retrieved by id",
+            "data/voice_profiles/",
+        )
 
-        assert "`warmup` flag" in entry
+        for token in banned:
+            assert token not in definitions, f"a definition still names {token}"
+
+    def test_relationships_name_no_middleware_or_reverse_order(self):
+        """Pipeline order is domain language; middleware order is implementation detail."""
+        relationships = glossary_relationships()
+
+        assert "middleware" not in relationships
+        assert "reverse order" not in relationships
+
+    def test_voice_prompt_warmup_is_title_cased_and_names_no_flag(self):
+        entry = flat_glossary_entry("Voice Prompt Warm-up")
+
+        assert "`warmup`" not in entry
         assert "warm-up list" not in entry
+        assert "**Reference Audio**" in entry
 
-    def test_upstream_id_cites_the_current_flags_not_the_deleted_lists(self):
-        entry = " ".join(glossary_entry("Upstream Id").split())
+    def test_upstream_id_keeps_the_local_id_identity_without_naming_flags(self):
+        entry = flat_glossary_entry("Upstream Id")
 
-        assert "`enabled`" in entry
-        assert "`warmup`" in entry
+        assert "may differ from the local id" in entry
+        assert "an absent Upstream Id means the local id is used" in entry
+        assert "clients address the **Model Info** by that local id" in entry
+        assert "`enabled`" not in entry
+        assert "`warmup`" not in entry
         for retired in RETIRED_MODEL_SETTINGS:
             assert retired not in entry
 
-    def test_the_prompt_entry_names_both_references_into_the_registry(self):
-        entry = " ".join(glossary_entry("Prompt").split())
+    def test_the_prompt_entry_names_both_references_without_the_registry(self):
+        entry = flat_glossary_entry("Prompt")
 
-        assert "per-Language" in entry
-        assert "registry" in entry
-        assert "VoiceNormalizations" in entry
+        assert "per-**Language**" in entry
+        assert "**VoiceNormalization**" in entry
+        assert "registry" not in entry
 
-    def test_reference_audio_records_its_home_without_a_voice_profile_term(self):
+    def test_reference_audio_carries_no_path_and_keeps_its_role(self):
         glossary = GLOSSARY.read_text()
-        entry = " ".join(glossary_entry("Reference Audio").split())
+        entry = flat_glossary_entry("Reference Audio")
 
-        assert "data/voice_profiles/" in entry
+        assert "data/voice_profiles/" not in entry
         assert "**Voice Profile**" not in glossary
+        assert "**Voice Prompt**" in entry
+        assert "not audio that is played back" in entry
 
 
 class TestQwenDocumentation:
@@ -634,12 +667,12 @@ class TestWarmupVoiceDocumentation:
     def test_the_glossary_records_the_voice_prompt_warmup_term(self):
         """The settled term is there for future sessions, with what it avoids."""
         glossary = GLOSSARY.read_text()
+        entry = flat_glossary_entry("Voice Prompt Warm-up")
 
-        entry = glossary.split("**Voice Prompt warm-up**", 1)[1].split("\n**", 1)[0]
-
+        assert "**Voice Prompt warm-up**" not in glossary
         assert "_Avoid_:" in entry
         assert "Reference Audio" in entry
-        assert "max_voice_prompts" in entry
+        assert "`max_voice_prompts`" not in entry
 
 
 class TestDocumentedTypesExist:
