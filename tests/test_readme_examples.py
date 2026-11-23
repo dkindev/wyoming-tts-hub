@@ -919,3 +919,141 @@ class TestDocumentedNameIsTheInstalledOne:
 
     def test_the_documented_image_tag_names_the_project(self):
         assert f"{IMAGE_TAG}:latest" in README.read_text()
+
+
+def quick_start_section() -> str:
+    """The Quick Start material, up to the first top-level section."""
+    return README.read_text().split("## Quick Start", 1)[1].split("\n## ", 1)[0]
+
+
+def configuration_section() -> str:
+    """The Configuration section, up to the next top-level section."""
+    return README.read_text().split("## Configuration", 1)[1].split("\n## ", 1)[0]
+
+
+def audio_output_section() -> str:
+    """The Audio Output subsection, up to the next top-level section."""
+    return README.read_text().split("### Audio Output", 1)[1].split("\n## ", 1)[0]
+
+
+def ci_section() -> str:
+    """The CI/CD section, up to the next top-level section."""
+    return README.read_text().split("## CI/CD", 1)[1].split("\n## ", 1)[0]
+
+
+def docker_run_command() -> str:
+    """The Docker `Run the container` command, as a single line."""
+    section = README.read_text().split("### Docker", 1)[1].split("\n### ", 1)[0]
+    command = next(
+        block
+        for block in re.findall(r"```bash\n(.*?)```", section, re.DOTALL)
+        if "docker run" in block
+    )
+
+    return " ".join(command.split())
+
+
+class TestDocumentedConfigurationLocation:
+    def test_the_config_flag_moves_only_the_yaml_file(self):
+        """Relative paths stay anchored to where the command is run."""
+        section = " ".join(quick_start_section().split())
+
+        assert "`--config` moves only the YAML file" in section
+        assert "`models/`" in section
+        assert (
+            "relative Reference Audio paths still resolve against the working directory" in section
+        )
+
+
+class TestDocumentedConfigurationPriority:
+    def test_the_priority_list_names_every_source_in_order(self):
+        """The source chain matches the order Settings actually resolves sources in."""
+        section = configuration_section()
+        items = [line for line in section.splitlines() if re.match(r"^\d+\. ", line)]
+
+        assert len(items) == 5
+        assert "CLI arguments" in items[0]
+        assert "OS environment" in items[1]
+        assert "`.env`" in items[2]
+        assert "config.yml" in items[3]
+        assert "Defaults" in items[4]
+        assert "TTS_CONFIG_PATH" in section
+
+    def test_no_section_claims_a_value_is_settable_only_in_config_yml(self):
+        """Structured blocks have no CLI flag, but they are still settings sources."""
+        readme = " ".join(README.read_text().split())
+
+        assert "has no environment setting" not in readme
+        assert "config.yml-only" not in readme
+        assert "no CLI flag — set it in `config.yml`" in readme
+
+
+class TestDocumentedDockerRun:
+    def test_the_run_command_binds_the_uri_for_the_published_port(self):
+        """Publishing the port is not enough when the server listens on loopback."""
+        command = docker_run_command()
+
+        assert "-p 10200:10200" in command
+        assert "-e TTS_URI=tcp://0.0.0.0:10200" in command
+
+
+class TestDocumentedEnvType:
+    def test_the_error_behaviour_is_stated_without_setup_advice(self):
+        """The shipped configuration is production, so no setup advice is pinned."""
+        section = " ".join(quick_start_section().split())
+
+        assert "`env_type` is `development`" in section
+        assert "`production`" in section
+        assert "Internal Server Error" in section
+        assert "Run in development" not in section
+        assert "setting things up" not in section
+
+
+class TestDocumentedAudioOutput:
+    @staticmethod
+    def section() -> str:
+        return " ".join(audio_output_section().split())
+
+    def test_the_output_is_raw_pcm_without_a_container_or_header(self):
+        section = self.section()
+
+        assert "Format: raw PCM" in section
+        assert "no WAV container or header" in section
+
+    def test_the_silero_rate_rule_matches_the_engine(self):
+        section = self.section()
+
+        assert "the highest supported rate at or below" in section
+        assert "clamped to the model's minimum and maximum" in section
+
+    def test_qwen3_reports_the_checkpoint_rate_and_output_is_16_bit_mono(self):
+        section = self.section()
+
+        assert "Qwen3-TTS uses the checkpoint's own sample rate" in section
+        assert "16-bit signed integer" in section
+        assert "mono (1 channel)" in section
+
+
+class TestDocumentedCI:
+    def test_the_workflows_run_on_pushes_and_pull_requests(self):
+        """The documented triggers are the on: keys the workflow actually declares."""
+        section = " ".join(ci_section().split())
+        workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+
+        assert "pushes and pull requests" in section
+        assert "On every push:" not in section
+        assert "push:" in workflow
+        assert "pull_request:" in workflow
+
+
+class TestDocumentedConfigComments:
+    def test_the_structured_blocks_say_they_are_set_in_yaml_with_no_cli_flags(self):
+        config = CONFIG_YML.read_text()
+        blocks = [
+            config.split("# Settings for Silero models.", 1)[1].split("\nsilero:", 1)[0],
+            config.split("# Text normalization settings.", 1)[1].split("\nnormalization:", 1)[0],
+        ]
+
+        for block in blocks:
+            assert "Env only (not available via CLI)" not in block
+            assert "set in YAML and generate no CLI flags" in block

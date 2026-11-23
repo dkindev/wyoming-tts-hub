@@ -18,9 +18,9 @@ uri: tcp://127.0.0.1:10200
 # Env: TTS_ZEROCONF
 zeroconf: wyoming-tts-hub
 
-# Model Infos and the Voices they speak with. config.yml only: this block has no
-# CLI flag and is not documented as an environment setting. It is the single place
-# that describes what the server serves — no separate allowlist or warm-up id lists.
+# Model Infos and the Voices they speak with. This block has no CLI flag — set it
+# in `config.yml`. It is the single place that describes what the server serves —
+# no separate allowlist or warm-up id lists.
 #
 # A Model Info carries `enabled` (default true) and `warmup` (default false); a
 # Voice carries `warmup` (default false). An absent flag takes its default, so an
@@ -151,8 +151,7 @@ torch:
   # Env: TTS_TORCH__FLUSH_DENORMAL
   flush_denormal: true
 
-# Settings for Silero models.
-# Env only (not available via CLI).
+# Settings for Silero models. These are set in YAML and generate no CLI flags.
 silero:
   # Audio sample rate in Hz (8000, 16000, 24000, 48000).
   # Env: TTS_SILERO__SAMPLE_RATE
@@ -167,7 +166,7 @@ silero:
   models_yml_hash: ""
 
 # Reusable LLM prompts for text normalization, keyed by prompt id.
-# config.yml only: no CLI flag reads this block.
+# No CLI flag reads this block — set it in `config.yml`.
 # It is referenced by id from normalization.text/ssml.prompts below, and from a
 # Voice's normalization prompt_id in the models block above; a reference naming an
 # id that is not declared here fails startup.
@@ -184,8 +183,7 @@ prompts:
       3. Выдавай ТОЛЬКО обработанный текст, без каких-либо комментариев.
     model: qwen3.5:4b
 
-# Text normalization settings.
-# Env only (not available via CLI).
+# Text normalization settings. These are set in YAML and generate no CLI flags.
 normalization:
   # Timeout for input text normalization in seconds.
   # Env: TTS_NORMALIZATION__TIMEOUT
@@ -205,7 +203,8 @@ normalization:
     # Env: TTS_NORMALIZATION__TEXT__TYPE
     type: simple
 
-    # Per-Language prompt references into the `prompts` registry above (config.yml only).
+    # Per-Language prompt references into the `prompts` registry above
+    # (no CLI flag — set in `config.yml`).
     # Keyed by the Language a Model Info declares, e.g. ru — not by a locale such as ru_RU.
     # A Voice's own prompt_id takes precedence over this Language-level prompt.
     prompts:
@@ -221,7 +220,8 @@ normalization:
     # Env: TTS_NORMALIZATION__SSML__TYPE
     type: simple
 
-    # Per-Language prompt references into the `prompts` registry (config.yml only).
+    # Per-Language prompt references into the `prompts` registry
+    # (no CLI flag — set in `config.yml`).
     # prompts:
     #   en: en_text
 

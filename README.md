@@ -33,9 +33,9 @@ integration, streaming audio, and optional per-voice LLM normalization.
 
    The server listens on `tcp://127.0.0.1:10200` by default.
 
-   The command can be run from anywhere. The configuration it reads is found relative
-   to where you run it, though — `config.yml` and `models/` both resolve against
-   the working directory — so from somewhere else, point it at a configuration file:
+   The command can be run from anywhere. `--config` moves only the YAML file: `models/`
+   and relative Reference Audio paths still resolve against the working directory. Run
+   from the project root, or pass `--config` when the YAML file lives elsewhere:
 
    ```bash
    wyoming-tts-hub --config /path/to/config.yml
@@ -51,6 +51,7 @@ integration, streaming audio, and optional per-voice LLM normalization.
 2. **Run the container**
    ```bash
    docker run -p 10200:10200 \
+     -e TTS_URI=tcp://0.0.0.0:10200 \
      -v ./data:/app/data \
      -v ./models:/app/models \
      wyoming-tts-hub:latest
@@ -78,8 +79,7 @@ What a client sees when it connects:
 - **Discovery** is advertised over zeroconf as `wyoming-tts-hub`. Set `zeroconf`
   to an empty string to turn it off.
 - **Errors** reach the client in full when `env_type` is `development`, and as a
-  bare "Internal Server Error" when it is `production`. Run in `development` while
-  you are setting things up.
+  bare "Internal Server Error" when it is `production`.
 
 ## Configuration
 
@@ -87,9 +87,11 @@ Configuration is resolved with the following priority (highest first):
 
 1. **CLI arguments** — `--uri`, `--torch_device`, `--frame_duration`, etc. The `models`,
    `silero`, `normalization` and `prompts` sections generate no CLI flags.
-2. **Environment variables** — `TTS_URI`, `TTS_TORCH__DEVICE`, `TTS_SILERO__SAMPLE_RATE`, etc.
-3. **config.yml** — YAML file at the project root
-4. **Defaults** — Default values in code
+2. **OS environment variables** — `TTS_URI`, `TTS_TORCH__DEVICE`, `TTS_SILERO__SAMPLE_RATE`, etc.
+3. **`.env` file** in the working directory — the same `TTS_` names
+4. **config.yml** — YAML file in the working directory; `TTS_CONFIG_PATH` or `--config`
+   points at another
+5. **Defaults** — Default values in code
 
 See `config.yml` for full configuration reference with all fields, CLI argument names, and environment variable names.
 
@@ -97,8 +99,7 @@ See `config.yml` for full configuration reference with all fields, CLI argument 
 
 Models and Voices are declared in one place: the top-level `models:` block of
 `config.yml`. The server reads no second data file, and an absent block serves
-nothing. Like `prompts`, this block is config.yml-only — it generates no CLI flag
-and has no environment setting.
+nothing. Like `prompts`, this block has no CLI flag — set it in `config.yml`.
 
 ### Models
 
@@ -339,11 +340,12 @@ written; with `simple` Text Normalization the simple normalizer still runs.
 
 ### Audio Output
 
-- Format: raw PCM (WAV-compatible)
-- Sample rate: announced per model, not configured per client. For Silero,
-  `silero.sample_rate` is the rate you ask for; the server emits the nearest rate
-  that model supports (8000, 16000, 24000 or 48000 Hz). Qwen3-TTS emits at the
-  checkpoint's own sample rate. Either way the client is told the rate used
+- Format: raw PCM, with no WAV container or header
+- Sample rate: announced per model, not configured per client. For Silero, the
+  engine uses the highest supported rate at or below `silero.sample_rate`, clamped
+  to the model's minimum and maximum supported rates — typically 8000, 16000,
+  24000 or 48000 Hz. Qwen3-TTS uses the checkpoint's own sample rate. Either way
+  the client is told the rate used
 - Bit depth: 16-bit signed integer
 - Channels: mono (1 channel)
 
@@ -370,7 +372,8 @@ pre-commit install
 
 ## CI/CD
 
-The project uses GitHub Actions for continuous integration. On every push:
+The project uses GitHub Actions for continuous integration. The workflows run on
+pushes and pull requests:
 
 1. **Lint**: Ruff checks code quality across Python 3.11, 3.12, 3.13, and 3.14
 2. **Test**: pytest runs all tests across the same Python versions
