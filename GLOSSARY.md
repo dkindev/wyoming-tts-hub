@@ -81,12 +81,13 @@ settings, linking a **Voice** to a normalization type and optionally to a reusab
 _Avoid_: Normalization override, voice normalisation config
 
 **Prompt**:
-A reusable LLM prompt definition held in the `prompts` registry in `config.yml`,
-keyed by id, that specifies the instruction text and which LLM model to use for
-LLM-based **Text Normalization**. Server-wide per-Language prompts and
-**VoiceNormalizations** both reference a **Prompt** by id in that registry; a
-**Voice**'s reference takes precedence for its request. It is unrelated to a **Voice Prompt**,
-which conditions a cloning **TTS Engine** on **Reference Audio**.
+A reusable LLM prompt definition declared in the `prompts` registry in `config.yml`,
+keyed by id and retrieved by id when a normalization names it, specifying the
+instruction text and which LLM model to use for LLM-based **Text Normalization**.
+Server-wide per-Language prompts and **VoiceNormalizations** name that id — a
+**Voice**'s reference taking precedence for its request — and the **Prompt** is
+unrelated to a **Voice Prompt**, which conditions a cloning **TTS Engine** on
+**Reference Audio**.
 _Avoid_: LLM instruction, Voice Prompt
 
 ### Language and text
@@ -153,8 +154,10 @@ _Avoid_: Audio pipeline, post-processing (alone)
   **Reference Audio** has no Voice Prompt to warm
 - A **Voice** has zero or more **VoiceNormalizations**; a **Prompt** is referenced
   by zero or more **VoiceNormalizations**. Both those references and server-wide
-  per-Language prompts name a **Prompt** by id in the same `prompts` registry in
-  `config.yml`; a **Voice**'s reference takes precedence over a server-wide one
+  per-Language prompts name a **Prompt** by the id it is declared under in the one
+  `prompts` registry in `config.yml`, and it is retrieved by id when the
+  normalization calls for it; a **Voice**'s reference takes precedence over a
+  server-wide one
 - A **Model Info**'s declared **Languages** are the source of truth advertised
   for its **Voices**
 - The **TTS Engine Hub** splits text into **Sentences** so each stays within the

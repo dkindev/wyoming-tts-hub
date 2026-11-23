@@ -75,6 +75,16 @@ def glossary_entry(term: str) -> str:
     return re.split(r"\n\*\*[^*]+\*\*:", remainder, maxsplit=1)[0]
 
 
+def flat_glossary_entry(term: str) -> str:
+    """One glossary entry as a single line, so phrases across wrapped lines are found."""
+    return " ".join(glossary_entry(term).split())
+
+
+def glossary_relationships() -> str:
+    """The Relationships section as a single line."""
+    return " ".join(GLOSSARY.read_text().split("## Relationships", 1)[1].split())
+
+
 def documented_fields(heading: str) -> set[str]:
     """The field names in the first column of the table under a heading.
 
@@ -287,6 +297,34 @@ class TestPromptGlossary:
 
         assert "VoiceNormalizations" in relationships
         assert "registry" in relationships
+
+    def test_the_entry_describes_retrieval_by_id_not_a_config_lookup(self):
+        """A normalization retrieves a Prompt by id; it does not read the config registry."""
+        entry = flat_glossary_entry("Prompt")
+
+        assert "retrieved by id" in entry
+        assert "in that registry" not in entry
+
+    def test_the_relationship_describes_retrieval_by_id_not_a_config_lookup(self):
+        """The VoiceNormalization relationship says how a named Prompt is obtained."""
+        relationships = glossary_relationships()
+
+        assert "retrieved by id" in relationships
+        assert "name a **Prompt** by id in the same" not in relationships
+
+    def test_both_entries_keep_the_llm_prompt_and_voice_prompt_distinction(self):
+        """Recording retrieval must not blur the LLM Prompt with the Voice Prompt."""
+        assert "unrelated to a **Voice Prompt**" in flat_glossary_entry("Prompt")
+
+        voice_prompt = flat_glossary_entry("Voice Prompt")
+        assert "**Reference Audio**" in voice_prompt
+        assert "not an LLM **Prompt**" in voice_prompt
+        assert "carries no instruction text" in voice_prompt
+
+    def test_no_storage_class_name_creeps_into_the_prompt_wording(self):
+        """The retrieval seam is described in domain terms, not implementation names."""
+        assert "DataStorage" not in flat_glossary_entry("Prompt")
+        assert "DataStorage" not in glossary_relationships()
 
 
 class TestRewiredGlossary:
