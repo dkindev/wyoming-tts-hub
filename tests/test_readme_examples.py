@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from src.config import Settings
+from src.config import ModelConfig, Settings
 from src.tts.data_storage import InMemoryDataStorage
 from src.tts.models import EngineType, ModelInfo, NormalizationType, TextFormat, Voice
 from tests.helpers import storage_for_models
@@ -119,8 +119,35 @@ def qwen_models_example() -> str:
     return next(e for e in yaml_examples(README.read_text()) if "engine_type: qwen3" in e)
 
 
-def load_example(monkeypatch, tmp_path: Path, example: str, index: int) -> InMemoryDataStorage:
-    """Load a documented example the way the server loads config.yml."""
+def models_intro() -> str:
+    """The Models reference before its engine-family subsections."""
+    return README.read_text().split("### Models", 1)[1].split("\n#### ", 1)[0]
+
+
+def engine_families_section() -> str:
+    """The subsection that names the engine families and the backend they use."""
+    return README.read_text().split("#### TTS Engine families", 1)[1].split("\n####", 1)[0]
+
+
+def load_example(
+    monkeypatch,
+    tmp_path: Path,
+    example: str,
+    index: int,
+    *,
+    enable_models: bool = False,
+) -> InMemoryDataStorage:
+    """Load a documented example the way the server loads config.yml.
+
+    A Model Info the example leaves disabled is never served, so a test checking the
+    shape an example declares turns every entry on first with `enable_models`.
+    """
+    if enable_models:
+        written = yaml.safe_load(example)
+        for model in written.get("models", {}).values():
+            model["enabled"] = True
+        example = yaml.safe_dump(written)
+
     path = tmp_path / f"readme-example-{index}.yml"
     path.write_text(example)
     monkeypatch.setenv("TTS_CONFIG_PATH", str(path))
@@ -173,12 +200,14 @@ class TestEveryExampleLoads:
         finds out is by getting audio that does not match what they wrote.
         """
         example = yaml_examples(README.read_text())[index]
+        written = yaml.safe_load(example).get("models") or {}
 
         storage = load_example(monkeypatch, tmp_path, example, index)
 
-        assert storage.get_voices() or not yaml.safe_load(example).get(
-            "models"
-        ), "the example wrote models, so it should yield the voices of them"
+        served = [data for data in written.values() if data.get("enabled", True)]
+        assert (
+            storage.get_voices() or not served
+        ), "the example wrote enabled models, so it should yield the voices of them"
 
 
 class TestWhatTheExamplesDeclare:
@@ -435,11 +464,13 @@ class TestQwenDocumentation:
         self, monkeypatch, tmp_path
     ):
         """The families survive loading with the fields each needs from a Voice."""
-        assert_qwen_families(load_example(monkeypatch, tmp_path, qwen_models_example(), 0))
+        storage = load_example(monkeypatch, tmp_path, qwen_models_example(), 0, enable_models=True)
+
+        assert_qwen_families(storage)
 
     def test_the_example_shows_an_optional_revision_pin(self, monkeypatch, tmp_path):
         """A declared revision reaches the Model Info, and the field is documented."""
-        storage = load_example(monkeypatch, tmp_path, qwen_models_example(), 0)
+        storage = load_example(monkeypatch, tmp_path, qwen_models_example(), 0, enable_models=True)
 
         base = storage.get_model_info(QWEN_BASE_MODEL)
 
@@ -452,15 +483,6 @@ class TestQwenDocumentation:
 
         assert "`<models_dir>/qwen3/<upstream id>`" in readme
         assert "models/qwen3/Qwen/Qwen3-TTS-12Hz-1.7B-Base" in readme
-
-    def test_the_readme_documents_the_upstream_id_and_its_fallback(self):
-        """The field is documented, and the local id stays the configured identity."""
-        readme = " ".join(README.read_text().split())
-
-        assert "upstream_id" in documented_fields("Models")
-        assert "**Upstream Id**" in readme
-        assert "falls back to the Model Info's local `id`" in readme
-        assert "`enabled`, `warmup`, logs" in readme
 
     def test_the_readme_documents_the_dialect_speakers_and_automatic_detection(self):
         """The caveat must be stated, not merely the speaker names and 'automatic'."""
@@ -482,27 +504,91 @@ class TestShippedSileroExample:
             assert model_info.upstream_id == upstream_id
 
 
+class TestModelsSectionSingleHome:
+    """The Models reference states each fact once, in the one home that keeps it."""
+
+    def test_the_enabled_staging_rationale_is_stated_once(self):
+        """A disabled Model Info is explained in one paragraph, with what it costs."""
+        intro = " ".join(models_intro().split())
+
+        assert intro.count("no Voice, no Language, no engine load and no download") == 1
+        assert "enabled: false" in intro
+
+    def test_the_warmup_paragraph_names_the_max_models_bound_once(self):
+        """Warm-up is explained once, with the cap on how many Model Infos it preloads."""
+        intro = " ".join(models_intro().split())
+
+        assert intro.count("`max_models`") == 1
+        assert "preloads an enabled Model Info at startup" in intro
+
+    def test_the_upstream_id_fallback_is_stated_once(self):
+        """The fallback and the local id's identity live in the Models reference only."""
+        readme = " ".join(README.read_text().split())
+        intro = " ".join(models_intro().split())
+
+        assert readme.count("falls back to the Model Info's local `id`") == 1
+        assert "falls back to the Model Info's local `id`" in intro
+        assert readme.count("`enabled`, `warmup`, logs") == 1
+        assert "`enabled`, `warmup`, logs" in intro
+
+    def test_the_models_table_documents_every_field_the_code_reads(self):
+        """The table is the only field reference, so it must miss no key a model reads."""
+        documented = documented_fields("Models")
+
+        assert documented == set(ModelConfig.model_fields)
+
+    def test_openai_is_called_unimplemented_only_in_the_engine_family_subsection(self):
+        """The one place that says so is the subsection about engine families."""
+        readme = " ".join(README.read_text().split())
+        section = " ".join(engine_families_section().split())
+
+        assert "`openai` family is declared but not implemented" in section
+        assert readme.count("declared but not implemented") == 1
+
+    def test_the_engine_family_subsection_is_the_only_home_for_the_backend(self):
+        """The introduction no longer repeats which families the `torch` backend serves."""
+        readme = " ".join(README.read_text().split())
+        section = " ".join(engine_families_section().split())
+
+        assert "`silero` and `qwen3` are implemented on the `torch` backend" in section
+        assert readme.count("implemented on the `torch` backend") == 1
+
+    def test_the_qwen_example_declares_enabled_false(self):
+        """The example matches what ships: declared checkpoints stay disabled."""
+        written = yaml.safe_load(qwen_models_example())["models"]
+
+        assert written
+        for model in written.values():
+            assert model.get("enabled") is False
+
+    @pytest.mark.parametrize(
+        "heading",
+        ["Adding a new model", "Disabling a model", "Adding or renaming voices"],
+    )
+    def test_the_task_subsection_is_gone(self, heading):
+        """The table and the two paragraphs now carry what these subsections said."""
+        assert f"#### {heading}" not in README.read_text()
+
+
 class TestSileroDocumentation:
     def test_the_readme_says_how_a_silero_model_info_maps_to_its_registry_entry(self):
-        """The operator is told which name the registry lookup and stored file use."""
+        """The operator is told which registry is read and where the file is stored."""
         readme = README.read_text()
         flattened = " ".join(readme.split())
 
         assert "#### Silero" in readme
         assert "`<models_dir>/silero/<section>/<upstream id>.pt`" in flattened
-        assert (
-            "registry entry and the stored file are named by the Model Info's **Upstream Id**"
-            in flattened
-        )
+        assert "looks its model up in the Silero `models.yml` registry" in flattened
 
-    def test_the_upstream_id_field_row_documents_silero(self):
-        """The field table says what Silero fetches under the upstream id."""
+    def test_the_upstream_id_field_row_points_at_the_model_id_default(self):
+        """The table states the fallback without repeating either engine's storage."""
         row = next(
             line for line in README.read_text().splitlines() if line.startswith("| `upstream_id`")
         )
 
-        assert "Silero" in row
-        assert "registry entry" in row
+        assert "the model's id" in row
+        assert "Silero" not in row
+        assert "Qwen3" not in row
 
 
 class TestShippedQwenExample:

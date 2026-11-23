@@ -5,12 +5,6 @@ TTS Engine Hub: it aggregates TTS Engines and routes each synthesis request to
 the engine that owns the requested Model Info. Supports Home Assistant
 integration, streaming audio, and optional per-voice LLM normalization.
 
-Two TTS Engine families are implemented on the `torch` backend: [Silero](https://github.com/snakers4/silero-models) and
-[Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS). Qwen3-TTS serves its **Base** checkpoint family, which clones a Voice
-from Reference Audio, and its **CustomVoice** checkpoint family, which speaks
-with a preset Speaker and optional instruction. Its third family, VoiceDesign, is
-not supported. The OpenAI-compatible family is declared but not implemented.
-
 ## Quick Start
 
 ### Local Development
@@ -141,53 +135,52 @@ Each key under `models:` (e.g. `silero_ru`) is the model's id, and names a **Mod
 |-------|----------|---------|-------------|
 | `engine_type` | Yes | — | Which TTS Engine family builds it: `silero`, `qwen3`, `openai` |
 | `languages` | Yes | — | Non-empty list of language codes it can speak, e.g. `[ru]`. A request carrying any other language is refused |
-| `enabled` | No | `true` | Whether this Model Info is served at all; `false` contributes no Voices, Languages, engine load or download |
+| `enabled` | No | `true` | Whether this Model Info is served at all |
 | `warmup` | No | `false` | Whether an enabled Model Info is preloaded at startup rather than on first use |
 | `ssml_supported` | No | `false` | `true` when it accepts SSML. An SSML request against `false` is refused |
 | `language_auto_detected` | No | `false` | `true` when it may be asked to synthesize without a language |
 | `hash_prefix` | No | — | SHA-256 prefix checked against the downloaded Silero model files |
 | `revision` | No | — | Upstream commit or tag to fetch a Qwen3-TTS checkpoint at. Omit to follow upstream |
-| `upstream_id` | No | the model's id | Artifact to fetch when it differs from the id clients use. Qwen3-TTS fetches this checkpoint repository and caches it under this name; Silero resolves this `models.yml` registry entry and stores it as `<upstream id>.pt` |
+| `upstream_id` | No | the model's id | Artifact to fetch when it differs from the id clients use |
 | `voices` | No | none | The voices this model speaks with |
 
 A Model Info is served when its `enabled` field is true, which is the default.
-Setting `enabled: false` removes the Model Info and all its Voices from discovery:
-no Voice is advertised, none of its Languages are advertised, no engine is built
-for it and nothing is downloaded. The entry stays in the file, so a checkpoint can
-be staged without being fetched on a fresh boot. Set `enabled: true` when you want
-to serve it.
+Setting `enabled: false` keeps the entry in the file while contributing no Voice,
+no Language, no engine load and no download, so a checkpoint can be staged without
+being fetched on a fresh boot. Set `enabled: true` when you want to serve it.
 
 `warmup: true` (default `false`) preloads an enabled Model Info at startup, up to
-`max_models`; every other served model loads on the first request for it. Only an
-enabled Model Info can be warmed.
+`max_models` of them; every other served model loads on the first request for it.
+Only an enabled Model Info can be warmed.
+
+An **Upstream Id** is the artifact name a Model Info fetches when it differs from
+the id clients use. It is `upstream_id` when that names an artifact, and otherwise
+falls back to the Model Info's local `id`; an absent, null, empty, or
+whitespace-only `upstream_id` all mean the same fallback. The local `id` remains
+the identity clients, `enabled`, `warmup`, logs, and operator-facing errors use.
 
 #### TTS Engine families
 
 `engine_type` names the TTS Engine family that builds the model. `silero` and
-`qwen3` are implemented on the `torch` backend. A model written as `openai` is
-read and served like any other, and then fails when its engine would be built —
-at startup for a model declared `warmup: true`, otherwise on the first request
-for it — with an error naming the family and the backend.
+`qwen3` are implemented on the `torch` backend: [Silero](https://github.com/snakers4/silero-models)
+and [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS). The `openai` family is
+declared but not implemented: a model written as `openai` is read and served like
+any other, and then fails when its engine would be built — at startup for a model
+declared `warmup: true`, otherwise on the first request for it — with an error
+naming the family and the backend.
 
 #### Silero
 
-Silero is enabled with `engine_type: silero` on the `torch` backend. The engine
-looks its model up in the Silero `models.yml` registry and stores the downloaded
-checkpoint as `<models_dir>/silero/<section>/<upstream id>.pt`. The Model Info
-`silero_en` therefore fetches its upstream artifact `v3_en` and caches it at
+Silero is enabled with `engine_type: silero`. The engine looks its model up in the
+Silero `models.yml` registry and stores the downloaded checkpoint as
+`<models_dir>/silero/<section>/<upstream id>.pt`. The Model Info `silero_en`
+therefore fetches its upstream artifact `v3_en` and caches it at
 `models/silero/en/v3_en.pt`, reused from there on later boots.
-
-The registry entry and the stored file are named by the Model Info's **Upstream
-Id**: `upstream_id` when it names an artifact, and otherwise the Model Info's
-local `id`; an absent, null, empty, or whitespace-only `upstream_id` all mean the
-same fallback. The local `id` remains the identity clients, `enabled`, `warmup`, logs,
-and operator-facing errors use.
 
 #### Qwen3-TTS
 
-Qwen3-TTS is enabled with `engine_type: qwen3` on the `torch` backend. The engine
-reads the checkpoint's own `config.json` before loading it, so one engine serves
-both supported families:
+Qwen3-TTS is enabled with `engine_type: qwen3`. The engine reads the checkpoint's
+own `config.json` before loading it, so one engine serves both supported families:
 
 - **Base** checkpoints clone a Voice from its **Reference Audio**. Set `ref_audio`
   to a local path or URL. Add `ref_text` with the words spoken in it; without it
@@ -205,13 +198,10 @@ the two supported families, whether at warmup or on the first request.
 Checkpoints are fetched from the Model Info's **Upstream Id** into
 `<models_dir>/qwen3/<upstream id>`. The Model Info `qwen3_base` therefore fetches
 its upstream artifact `Qwen/Qwen3-TTS-12Hz-1.7B-Base` and caches it at
-`models/qwen3/Qwen/Qwen3-TTS-12Hz-1.7B-Base`, reused from there on later
-boots. The Upstream Id is `upstream_id` when it names an artifact, and otherwise
-falls back to the Model Info's local `id`; an absent, null, empty, or
-whitespace-only `upstream_id` all mean the same fallback. The local `id` remains
-the identity clients, `enabled`, `warmup`, logs, and operator-facing errors use. Set `revision` on the Model Info to fetch a named commit or tag
-instead of following upstream. This is separate from `hash_prefix`, which applies
-to Silero checkpoints and verifies the bytes of a downloaded file locally.
+`models/qwen3/Qwen/Qwen3-TTS-12Hz-1.7B-Base`, reused from there on later boots.
+Set `revision` on the Model Info to fetch a named commit or tag instead of
+following upstream. This is separate from `hash_prefix`, which applies to Silero
+checkpoints and verifies the bytes of a downloaded file locally.
 
 The checkpoint maps project Language codes (`zh`, `en`, ...) onto its own
 language names. On a Base checkpoint an unrecognised code falls back to automatic
@@ -233,6 +223,7 @@ models:
     engine_type: qwen3
     languages: [ru]
     upstream_id: Qwen/Qwen3-TTS-12Hz-1.7B-Base
+    enabled: false
     # Optional: fetch this exact upstream commit instead of following upstream.
     revision: fd4b254389122332181a7c3db7f27e918eec64e3
     voices:
@@ -243,24 +234,12 @@ models:
     engine_type: qwen3
     languages: [en]
     upstream_id: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+    enabled: false
     voices:
       - name: ryan
         speaker: Ryan
         instruct: "Speak calmly and clearly."
 ```
-
-#### Adding a new model
-
-Add an entry under `models:` in `config.yml` with its `engine_type` and a non-empty
-`languages` list, then its `voices` beneath it. A new entry is enabled and cold by
-default. Set `warmup: true` on the Model Info, or on a Voice, only when you want it
-warmed at startup.
-
-#### Disabling a model
-
-Set `enabled: false` on the Model Info in `config.yml`. The model and its Voices
-are excluded from discovery, and its checkpoint is not fetched. Set it back to
-`true` — or remove the flag, since that is the default — to serve it again.
 
 ### Voices
 
@@ -289,11 +268,6 @@ in memory. The least recently used Voice Prompt is evicted when limit reached,
 and the same cap bounds warm-up: no more flagged Voices are warmed than the cache
 can keep, the excess are skipped with a warning, and a prompt build that fails is
 skipped with a warning without stopping startup.
-
-#### Adding or renaming voices
-
-Add or edit entries under `models.<model id>.voices` in `config.yml`. Set `speaker`
-to the engine's native speaker name only if it differs from the voice name.
 
 #### Voice normalization
 
