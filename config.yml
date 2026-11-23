@@ -74,7 +74,7 @@ models:
         speaker: Ryan
         instruct: "Speak calmly and clearly."
 
-# Maximum number of Voice Prompts to cache in memory.
+# Maximum number of Voice Prompts to cache in memory per loaded model.
 # The least recently used Voice Prompt is evicted when limit reached, and the
 # same cap bounds warm-up: no more flagged Voices are warmed than the cache can
 # keep, a build that fails is skipped with a warning without stopping startup.

@@ -253,21 +253,18 @@ Each voice entry has the following fields:
 | `ref_text` | No | — | The words spoken in the Reference Audio. Without it, cloning uses the speaker embedding alone and quality is reduced |
 | `instruct` | No | — | Instruction for a Qwen3-TTS CustomVoice Voice. Ignored with a warning by the 0.6B CustomVoice checkpoint |
 | `warmup` | No | `false` | Pre-build this Voice's Voice Prompt when its Model Info warms |
+| `normalization` | No | none | Per-language, per-text-format overrides of the server-wide normalization settings |
 
-A voice is identified by its computed ID: `<model id>-<voice name>` (e.g. `silero_ru-aidar`).
-An absent `speaker` defaults to the voice name.
-
-A Voice's `warmup: true` (the default is `false`) pre-builds its Voice Prompt at
-engine warm-up, so the first request for that Voice skips the prompt build. Only a
-Voice with Reference Audio — a Qwen3-TTS Base voice — has a Voice Prompt to build:
-engines that build none, such as Silero, ignore warm-up Voices. A flagged Voice
-whose Model Info is cold is built on first use like any other Voice.
-
-`max_voice_prompts` (default 8) is the maximum number of Voice Prompts to cache
-in memory. The least recently used Voice Prompt is evicted when limit reached,
-and the same cap bounds warm-up: no more flagged Voices are warmed than the cache
-can keep, the excess are skipped with a warning, and a prompt build that fails is
-skipped with a warning without stopping startup.
+A Voice's `warmup: true` pre-builds its Voice Prompt at engine warm-up, so the
+first request for that Voice skips the build: only a Voice with Reference Audio —
+a Qwen3-TTS Base Voice — has a Voice Prompt, and engines that build none, such as
+Silero, ignore warm-up Voices. A flagged Voice whose Model Info is cold is built
+on first use like any other Voice. `max_voice_prompts` (default 8) is the maximum
+number of Voice Prompts to cache in memory per loaded model, not one global cache.
+The least recently used Voice Prompt is evicted when limit reached, and the same
+cap bounds warm-up: no more flagged Voices are warmed than the cache can keep, the
+excess are skipped with a warning, and a prompt build that fails is skipped with a
+warning without stopping startup.
 
 #### Voice normalization
 
@@ -291,13 +288,7 @@ models:
               prompt_id: ru_text
 ```
 
-```yaml
-# config.yml — the prompt `ru_text` names lives here, in the `prompts` registry
-prompts:
-  ru_text:
-    text: "Normalize Russian text for TTS..."
-    model: qwen3.5:4b
-```
+The `ru_text` prompt ships in `config.yml`.
 
 Each override is per voice, per text format, per language:
 
@@ -332,9 +323,12 @@ Two places reference a prompt id from that one registry:
   `models` block of `config.yml` maps its override to a prompt id. A Voice's reference takes precedence over the
   Language-level one for that request.
 
-A reference naming an id the registry does not declare — from either home — fails startup
-with one error naming every offender. A request that resolves no prompt at all is not an
-error: that is "normalization off" for the request, and the text proceeds as written.
+A reference naming an id the registry does not declare fails startup when it sits on
+an Enabled Model Info — one the instance serves — with one error naming every offender.
+A disabled Model Info is not validated, so a staged checkpoint can hold a bad reference
+until it is enabled. A request that resolves no prompt is not an error: with `openai`
+Text Normalization that is "normalization off" for the request and the text proceeds as
+written; with `simple` Text Normalization the simple normalizer still runs.
 
 ## Audio
 

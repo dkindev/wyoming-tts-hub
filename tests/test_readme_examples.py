@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from src.config import ModelConfig, Settings
+from src.config import ModelConfig, Settings, VoiceConfig
 from src.tts.data_storage import InMemoryDataStorage
 from src.tts.models import EngineType, ModelInfo, NormalizationType, TextFormat, Voice
 from tests.helpers import storage_for_models
@@ -122,6 +122,11 @@ def qwen_models_example() -> str:
 def models_intro() -> str:
     """The Models reference before its engine-family subsections."""
     return README.read_text().split("### Models", 1)[1].split("\n#### ", 1)[0]
+
+
+def voices_section() -> str:
+    """The Voices reference before its normalization subsection."""
+    return README.read_text().split("### Voices", 1)[1].split("\n#### ", 1)[0]
 
 
 def engine_families_section() -> str:
@@ -280,6 +285,16 @@ class TestWhatTheExamplesDeclare:
 
         assert prompt_id in registry, f"{prompt_id} is not in the config.yml prompt registry"
 
+    def test_the_only_normalization_example_names_the_shipped_prompt(self):
+        """One example shows the override; the registry itself stays in config.yml."""
+        examples = yaml_examples(README.read_text())
+        normalization_examples = [e for e in examples if "normalization" in e]
+
+        assert len(normalization_examples) == 1
+        assert "prompt_id: ru_text" in normalization_examples[0]
+        assert not any("prompts:" in e for e in examples)
+        assert "The `ru_text` prompt ships in `config.yml`." in README.read_text()
+
 
 class TestPromptRegistryDocumentation:
     """The README says where prompts live and how a request reaches one."""
@@ -304,11 +319,17 @@ class TestPromptRegistryDocumentation:
         assert "prompt_id" in section, "the Voice-level reference is missing"
 
     def test_the_section_says_what_happens_when_nothing_resolves(self):
-        """An undeclared id fails startup; a request with no prompt is not an error."""
-        section = self.prompts_section()
+        """Only served references are validated; only openai needs a prompt to normalize."""
+        section = " ".join(self.prompts_section().split())
 
         assert "fails startup" in section
+        assert "Enabled Model Info" in section
+        assert "instance serves" in section
+        assert "disabled Model Info is not validated" in section
         assert "normalization off" in section
+        assert "`openai` Text Normalization" in section
+        assert "`simple` Text Normalization" in section
+        assert "still runs" in section
 
 
 class TestPromptGlossary:
@@ -502,6 +523,26 @@ class TestShippedSileroExample:
             model_info = storage.get_model_info(model_id)
             assert model_info is not None, f"{model_id} was not served at all"
             assert model_info.upstream_id == upstream_id
+
+
+class TestVoicesSectionSingleHome:
+    """The Voices reference states each fact once, in the one home that keeps it."""
+
+    def test_the_voice_id_form_lives_only_in_the_connecting_section(self):
+        """The id form is shown where a client meets it, not beside the Voice fields."""
+        section = " ".join(voices_section().split())
+
+        assert f"`{VOICE_ID_FORM}`" not in section
+        assert f"`{VOICE_ID_FORM}`" in README.read_text()
+
+    def test_the_speaker_default_is_not_repeated_in_prose(self):
+        """The row carries the default; the prose does not restate it."""
+        row = next(
+            line for line in README.read_text().splitlines() if line.startswith("| `speaker`")
+        )
+
+        assert "the voice name" in row
+        assert "An absent `speaker` defaults" not in README.read_text()
 
 
 class TestModelsSectionSingleHome:
@@ -708,8 +749,14 @@ class TestWarmupVoiceDocumentation:
         default_max_voice_prompts = Settings.model_fields["max_voice_prompts"].default
         readme = " ".join(README.read_text().split())
 
-        assert "the default is `false`" in readme
         assert f"`max_voice_prompts` (default {default_max_voice_prompts})" in readme
+        assert "the default is `false`" not in readme
+        warmup_rows = [
+            line for line in README.read_text().splitlines() if line.startswith("| `warmup`")
+        ]
+        assert warmup_rows
+        for row in warmup_rows:
+            assert "`false`" in row
 
     def test_the_readme_says_which_voice_has_a_prompt_to_warm(self):
         """A warm-up flag on a Voice means a Voice Prompt, not a Speaker."""
@@ -719,12 +766,14 @@ class TestWarmupVoiceDocumentation:
         assert "Silero" in paragraph
 
     def test_the_readme_documents_the_cap_behaviour(self):
-        """The cache cap is stated with what happens to the evictee and the excess."""
+        """The per-model cache cap is stated with the evictee, the excess and failed builds."""
         readme = " ".join(README.read_text().split())
 
-        assert "maximum number of Voice Prompts to cache in memory" in readme
+        assert "maximum number of Voice Prompts to cache in memory per loaded model" in readme
+        assert "not one global cache" in readme
         assert "The least recently used Voice Prompt is evicted when limit reached" in readme
         assert "no more flagged Voices are warmed than the cache can keep" in readme
+        assert "a prompt build that fails is skipped" in readme
 
     def test_the_documented_model_and_voice_flags_are_the_ones_the_config_parses(self):
         """A flag written as documented takes effect when the config is read."""
@@ -742,7 +791,7 @@ class TestWarmupVoiceDocumentation:
         config = flattened(CONFIG_YML.read_text())
 
         shared_phrases = [
-            "Voice Prompts to cache in memory",
+            "Voice Prompts to cache in memory per loaded model",
             "The least recently used Voice Prompt is evicted when limit reached",
         ]
 
@@ -803,14 +852,15 @@ class TestDocumentedTablesMatchTheShapes:
         ), f"documented but not a Model Info field: {sorted(documented - known)}"
 
     def test_the_voices_table_documents_fields_a_voice_has(self):
-        """The same for a Voice, minus the ones the code derives rather than reads."""
+        """The table is the field reference, so it must cover every config key a Voice reads."""
         documented = documented_fields("Voices")
-        known = set(Voice.__dataclass_fields__)
+        known = set(VoiceConfig.model_fields)
 
         assert documented, "no voice fields are documented, so nothing is checked"
-        assert (
-            documented <= known
-        ), f"documented but not a Voice field: {sorted(documented - known)}"
+        assert documented == known, (
+            f"documented but not a Voice field: {sorted(documented - known)}; "
+            f"Voice fields not documented: {sorted(known - documented)}"
+        )
 
     def test_every_documented_normalization_field_names_a_text_format(self):
         """An override is read per Language and Text Format; a key naming neither is dropped.
