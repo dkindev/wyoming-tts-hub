@@ -41,7 +41,7 @@ class ResolveLanguageMiddleware:
     Language the Model Info does not declare would synthesize speech in the wrong one.
     """
 
-    async def invoke(self, ctx: SynthesisContext, next_call: NextCall):
+    def invoke(self, ctx: SynthesisContext, next_call: NextCall):
         if (
             ctx.language is None
             and len(ctx.model_info.languages) == 1
@@ -54,8 +54,7 @@ class ResolveLanguageMiddleware:
                 model_id=ctx.model_info.id,
             )
 
-        async for result in next_call():
-            yield result
+        return next_call()
 
 
 class SplitSentencesMiddleware:
