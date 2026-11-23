@@ -47,6 +47,15 @@ shipping a project, so there is no upstream repository to point a client at.
 
 
 @dataclass(frozen=True)
+class Prompt:
+    """A reusable LLM prompt, identified by id, for LLM-based Text Normalization."""
+
+    id: str
+    text: str
+    model: str
+
+
+@dataclass(frozen=True)
 class VoiceNormalization:
     voice_id: str
     text_format: TextFormat
@@ -88,6 +97,7 @@ class PredefinedData:
     models: list[ModelInfo]
     voices: list[Voice]
     voice_normalizations: list[VoiceNormalization] | None = None
+    prompts: list[Prompt] | None = None
 
 
 @dataclass(frozen=True)

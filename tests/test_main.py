@@ -30,7 +30,7 @@ from src.main import (
     validate_prompt_references,
     warn_unreachable_prompts,
 )
-from src.tts.models import NormalizationType, TextFormat, VoiceNormalization
+from src.tts.models import NormalizationType, Prompt, TextFormat, VoiceNormalization
 from tests.helpers import FakeDataStorage, make_model_info
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -348,6 +348,55 @@ class RunningServer:
 
         self.output = self._process.stdout.read()
         return self.output
+
+
+class TestStartupPromptTranslation:
+    """The storage built at startup holds the Prompts declared in the config registry."""
+
+    @pytest.mark.asyncio
+    async def test_consumers_see_prompts_from_the_config_registry(self, monkeypatch):
+        """A consumer built after storage sees Prompts, not just Model Infos and Voices."""
+        settings = Settings(
+            prompts={"ru_text": PromptConfig(text="Normalize digits", model="qwen3.5:4b")},
+            zeroconf="",
+        )
+        monkeypatch.setattr(main_module, "get_settings", lambda: settings)
+        monkeypatch.setattr(main_module, "setup_backend", lambda settings: None)
+        monkeypatch.setattr(main_module, "create_openai_client", lambda settings: None)
+
+        class FakeServer:
+            async def run(self, client_factory):
+                return None
+
+        monkeypatch.setattr(main_module.AsyncServer, "from_uri", lambda uri: FakeServer())
+
+        seen_by_consumer = []
+
+        def capture_storage(settings, storage):
+            seen_by_consumer.append(storage)
+
+        monkeypatch.setattr(main_module, "validate_prompt_references", capture_storage)
+        monkeypatch.setattr(main_module, "warn_unreachable_prompts", lambda settings, storage: None)
+
+        class FakeEngineManager:
+            def __init__(self, **kwargs):
+                pass
+
+            async def warmup(self):
+                return None
+
+            async def close(self):
+                return None
+
+        monkeypatch.setattr(main_module, "TtsEngineManager", FakeEngineManager)
+        monkeypatch.setattr(main_module, "TtsEngineHub", lambda **kwargs: object())
+
+        await main_module.main()
+
+        assert len(seen_by_consumer) == 1
+        assert seen_by_consumer[0].get_prompt("ru_text") == Prompt(
+            id="ru_text", text="Normalize digits", model="qwen3.5:4b"
+        )
 
 
 class TestConsoleScript:

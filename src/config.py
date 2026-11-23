@@ -20,6 +20,7 @@ from src.tts.models import (
     ModelInfo,
     NormalizationType,
     PredefinedData,
+    Prompt,
     TextFormat,
     Voice,
     VoiceNormalization,
@@ -568,12 +569,15 @@ def get_settings() -> Settings:
     return Settings()
 
 
-def models_to_predefined_data(models: dict[str, ModelConfig]) -> PredefinedData:
-    """Turn the config.yml `models` block into the data the storage indexes.
+def models_to_predefined_data(
+    models: dict[str, ModelConfig], prompts: dict[str, PromptConfig] | None = None
+) -> PredefinedData:
+    """Turn the config.yml `models` and `prompts` blocks into the data the storage indexes.
 
     A disabled Model Info is dropped here, together with its Voices and their
     normalization overrides, so it cannot reach discovery or warming at all. An
-    enabled one keeps the `warmup` flags its entry declared.
+    enabled one keeps the `warmup` flags its entry declared. Each `prompts` registry
+    entry becomes a Prompt keyed by its id.
     """
     model_infos: list[ModelInfo] = []
     voices: list[Voice] = []
@@ -636,8 +640,14 @@ def models_to_predefined_data(models: dict[str, ModelConfig]) -> PredefinedData:
                         )
                     )
 
+    prompt_values = [
+        Prompt(id=prompt_id, text=prompt.text, model=prompt.model)
+        for prompt_id, prompt in (prompts or {}).items()
+    ]
+
     return PredefinedData(
         models=model_infos,
         voices=voices,
         voice_normalizations=normalizations or None,
+        prompts=prompt_values,
     )

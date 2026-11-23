@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 
-from src.tts.models import ModelInfo, PredefinedData, TextFormat, Voice, VoiceNormalization
+from src.tts.models import ModelInfo, PredefinedData, Prompt, TextFormat, Voice, VoiceNormalization
 
 
 class DataStorage(ABC):
@@ -30,6 +30,14 @@ class DataStorage(ABC):
     def get_voice_normalizations(self) -> list[VoiceNormalization]:
         ...
 
+    @abstractmethod
+    def get_prompt(self, prompt_id: str) -> Prompt | None:
+        ...
+
+    @abstractmethod
+    def get_prompts(self) -> list[Prompt]:
+        ...
+
 
 class InMemoryDataStorage(DataStorage):
     """Indexes a supplied PredefinedData and answers every lookup from it."""
@@ -43,6 +51,7 @@ class InMemoryDataStorage(DataStorage):
             f"{vn.voice_id}__{vn.text_format.value}__{vn.language}": vn
             for vn in (data.voice_normalizations or [])
         }
+        self._prompts: dict[str, Prompt] = {prompt.id: prompt for prompt in (data.prompts or [])}
 
     def get_voices(self) -> list[Voice]:
         return list(self._voices_by_id.values())
@@ -63,3 +72,9 @@ class InMemoryDataStorage(DataStorage):
 
     def get_voice_normalizations(self) -> list[VoiceNormalization]:
         return list(self._voice_normalizations.values())
+
+    def get_prompt(self, prompt_id: str) -> Prompt | None:
+        return self._prompts.get(prompt_id)
+
+    def get_prompts(self) -> list[Prompt]:
+        return list(self._prompts.values())

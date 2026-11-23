@@ -9,6 +9,7 @@ from src.tts.models import (
     ModelInfo,
     NormalizationType,
     PredefinedData,
+    Prompt,
     TextFormat,
     TtsResult,
     Voice,
@@ -298,7 +299,36 @@ class TestVoiceNormalization:
             vn.enabled = False
 
 
+class TestPrompt:
+    def test_prompt_carries_id_instruction_text_and_model(self):
+        """A Prompt is identified by id and holds its instruction text and LLM model."""
+        prompt = Prompt(id="ru_text", text="Normalize digits", model="qwen3.5:4b")
+
+        assert prompt.id == "ru_text"
+        assert prompt.text == "Normalize digits"
+        assert prompt.model == "qwen3.5:4b"
+
+    def test_prompt_is_frozen(self):
+        """A Prompt is an immutable domain value."""
+        prompt = Prompt(id="ru_text", text="Normalize digits", model="qwen3.5:4b")
+
+        with pytest.raises(FrozenInstanceError):
+            prompt.text = "Something else"
+
+
 class TestPredefinedData:
+    def test_predefined_data_carries_prompts(self):
+        """The domain data can carry the Prompts declared in the config registry."""
+        prompts = [Prompt(id="ru_text", text="Normalize digits", model="qwen3.5:4b")]
+
+        data = PredefinedData(models=[], voices=[], prompts=prompts)
+
+        assert data.prompts == prompts
+
+    def test_predefined_data_defaults_to_no_prompts(self):
+        """A PredefinedData that declares no Prompts carries none."""
+        assert PredefinedData(models=[], voices=[]).prompts is None
+
     def test_predefined_data_has_models_and_voices(self):
         """PredefinedData dataclass has models list and voices list."""
         models = [ModelInfo(id="v3_en", engine_type=EngineType.SILERO)]

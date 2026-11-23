@@ -143,7 +143,7 @@ async def main():
     server = AsyncServer.from_uri(settings.uri)
 
     normalization_client = create_openai_client(settings.normalization.openai)
-    data_storage = InMemoryDataStorage(models_to_predefined_data(settings.models))
+    data_storage = InMemoryDataStorage(models_to_predefined_data(settings.models, settings.prompts))
     validate_prompt_references(settings, data_storage)
     warn_unreachable_prompts(settings.normalization, data_storage)
     engine_manager = TtsEngineManager(

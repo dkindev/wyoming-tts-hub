@@ -2,11 +2,12 @@ from src.tts.data_storage import InMemoryDataStorage
 from src.tts.models import (
     NormalizationType,
     PredefinedData,
+    Prompt,
     TextFormat,
     Voice,
     VoiceNormalization,
 )
-from tests.helpers import make_model_info, make_voice
+from tests.helpers import FakeDataStorage, make_model_info, make_voice
 
 
 def make_data() -> PredefinedData:
@@ -88,6 +89,42 @@ class TestInMemoryDataStorage:
 
         assert storage.get_voice_normalization("ghost", TextFormat.TEXT, "ru") is None
         assert storage.get_voice_normalizations() == []
+
+    def test_indexes_prompts_from_supplied_data(self):
+        prompts = [
+            Prompt(id="ru_text", text="Normalize digits", model="qwen3.5:4b"),
+            Prompt(id="en_text", text="Expand abbreviations", model="gpt-4o"),
+        ]
+        storage = InMemoryDataStorage(PredefinedData(models=[], voices=[], prompts=prompts))
+
+        assert storage.get_prompt("ru_text") == prompts[0]
+        assert storage.get_prompt("en_text") == prompts[1]
+        assert storage.get_prompt("ghost") is None
+        assert storage.get_prompts() == prompts
+
+    def test_absent_prompts_index_as_empty(self):
+        storage = InMemoryDataStorage(PredefinedData(models=[], voices=[]))
+
+        assert storage.get_prompt("ghost") is None
+        assert storage.get_prompts() == []
+
+
+class TestFakeDataStorage:
+    """The test double answers the same Prompt queries as the real storage."""
+
+    def test_answers_by_id_and_list_queries_for_prompts(self):
+        prompts = [Prompt(id="ru_text", text="Normalize digits", model="qwen3.5:4b")]
+        storage = FakeDataStorage(prompts=prompts)
+
+        assert storage.get_prompt("ru_text") == prompts[0]
+        assert storage.get_prompt("ghost") is None
+        assert storage.get_prompts() == prompts
+
+    def test_answers_no_prompts_when_none_are_given(self):
+        storage = FakeDataStorage()
+
+        assert storage.get_prompt("ghost") is None
+        assert storage.get_prompts() == []
 
     def test_a_disabled_normalization_is_still_indexed(self):
         data = PredefinedData(
