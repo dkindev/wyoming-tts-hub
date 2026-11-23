@@ -171,7 +171,6 @@ async def main():
                 openai_client=normalization_client,
                 settings=settings.normalization,
                 storage=data_storage,
-                prompts=settings.prompts,
             ),
         ).invoke,
     ]

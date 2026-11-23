@@ -11,7 +11,7 @@ import yaml
 from wyoming.audio import AudioChunk, AudioStart
 from wyoming.event import Event, read_event
 
-from src.config import Settings, models_to_predefined_data
+from src.config import PromptConfig, Settings, models_to_predefined_data
 from src.tts.data_storage import DataStorage, InMemoryDataStorage
 from src.tts.engine import TtsEngine
 from src.tts.engine_hub import TtsEngineHub
@@ -40,10 +40,17 @@ def hash_models_yml(yml_path: str) -> str:
     return hasher.hexdigest().lower()
 
 
-def storage_for_models(models: dict) -> InMemoryDataStorage:
-    """Build the storage the server uses from a config.yml `models` block."""
+def storage_for_models(
+    models: dict, prompts: dict[str, PromptConfig] | None = None
+) -> InMemoryDataStorage:
+    """Build the storage the server uses from a config.yml `models` block.
+
+    Passing a `prompts` block translates it the same way startup does, so Prompt
+    ids a VoiceNormalization or server-wide setting references resolve from the
+    storage under test.
+    """
     settings = Settings(models=models, _env_file=None)
-    return InMemoryDataStorage(models_to_predefined_data(settings.models))
+    return InMemoryDataStorage(models_to_predefined_data(settings.models, prompts))
 
 
 def models_yml_path(models_dir: str) -> str:

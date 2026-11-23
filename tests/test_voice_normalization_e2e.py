@@ -13,7 +13,8 @@ from src.tts.preprocessing import (
 )
 from tests.helpers import make_voice, storage_for_models
 
-# The prompt registry the Voice's prompt_id resolves against, as config.yml holds it.
+# config.yml's `prompts` registry; startup translates it into the Prompts the
+# storage holds.
 REGISTRY = {"ru_text": PromptConfig(text="Normalize Russian text", model="qwen3.5:4b")}
 
 YAML_WITH_LLM_NORMALIZATION = """
@@ -64,12 +65,11 @@ class TestE2EVoiceNormalizationLLM:
         config_yml.write_text(YAML_WITH_LLM_NORMALIZATION)
 
         models = yaml.safe_load(config_yml.read_text())["models"]
-        storage = storage_for_models(models)
+        storage = storage_for_models(models, REGISTRY)
         factory = TextNormalizerFactory(
             openai_client=mock_openai_client,
             settings=NormalizationSettings(),
             storage=storage,
-            prompts=REGISTRY,
         )
 
         voice = make_voice(
@@ -90,12 +90,11 @@ class TestE2EVoiceNormalizationDisabled:
         config_yml.write_text(YAML_WITH_DISABLED_NORMALIZATION)
 
         models = yaml.safe_load(config_yml.read_text())["models"]
-        storage = storage_for_models(models)
+        storage = storage_for_models(models, REGISTRY)
         factory = TextNormalizerFactory(
             openai_client=mock_openai_client,
             settings=NormalizationSettings(),
             storage=storage,
-            prompts=REGISTRY,
         )
 
         voice = make_voice(
@@ -115,7 +114,7 @@ class TestE2ENoVoiceNormalizationFallsThrough:
         config_yml.write_text(YAML_WITHOUT_NORMALIZATION)
 
         models = yaml.safe_load(config_yml.read_text())["models"]
-        storage = storage_for_models(models)
+        storage = storage_for_models(models, REGISTRY)
         settings = NormalizationSettings(
             text=TextFormatNormalizationSettings(enabled=True),
         )
@@ -123,7 +122,6 @@ class TestE2ENoVoiceNormalizationFallsThrough:
             openai_client=mock_openai_client,
             settings=settings,
             storage=storage,
-            prompts=REGISTRY,
         )
 
         voice = make_voice(

@@ -9,6 +9,7 @@ from src.tts.middleware import (
 )
 from src.tts.models import (
     NormalizationType,
+    Prompt,
     TextFormat,
     VoiceNormalization,
 )
@@ -34,9 +35,10 @@ MAX_SENTENCE_CHARS = 20
 OVERRIDE_PROMPT_TEXT = "PROMPT-FROM-OVERRIDE"
 DEFAULT_PROMPT_TEXT = "PROMPT-FROM-DEFAULT"
 
-# The registry every chain in this file resolves prompt ids against. `default` is
-# what the server-wide Language-level setting points at, `p1` what a Voice override
-# names; neither id equals its text, so a test cannot pass by matching one to the other.
+# config.yml's prompt registry, translated into the Prompts the storage holds.
+# `default` is what the server-wide Language-level setting points at, `p1` what a
+# Voice override names; neither id equals its text, so a test cannot pass by
+# matching one to the other.
 REGISTRY = {
     "default": PromptConfig(text=DEFAULT_PROMPT_TEXT, model="gpt-4o-mini"),
     "p1": PromptConfig(text=OVERRIDE_PROMPT_TEXT, model="gpt-4o-mini"),
@@ -44,7 +46,7 @@ REGISTRY = {
 
 
 def make_storage(*, overrides=(), languages=(LANGUAGE,), auto_detected=False):
-    """Return a DataStorage holding the Voice under test plus normalization overrides."""
+    """Return a DataStorage holding the Voice, its overrides and the Prompts."""
     return FakeDataStorage(
         models=[
             make_model_info(
@@ -53,6 +55,10 @@ def make_storage(*, overrides=(), languages=(LANGUAGE,), auto_detected=False):
         ],
         voices=[make_voice(voice_id=VOICE_ID, name="aidar", model=MODEL_ID)],
         voice_normalizations=list(overrides),
+        prompts=[
+            Prompt(id=prompt_id, text=prompt.text, model=prompt.model)
+            for prompt_id, prompt in REGISTRY.items()
+        ],
     )
 
 
@@ -88,7 +94,6 @@ def build_chain(
     default_enabled=False,
     default_type=NormalizationType.SIMPLE,
     default_normalization_prompts=None,
-    prompts=REGISTRY,
     sentencizer_factory=None,
 ):
     """Return the middleware chain as wired in main.py, with the given configuration."""
@@ -113,7 +118,6 @@ def build_chain(
                     )
                 ),
                 storage=storage,
-                prompts=prompts,
             ),
         ).invoke,
     ]

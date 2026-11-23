@@ -233,7 +233,7 @@ def make_settings(absent_config_path: Path) -> Settings:
 
 async def synthesize_and_read(settings: Settings) -> StreamedRequest:
     """Synthesize `TEXT` through the real wiring and read back what a client would."""
-    storage = InMemoryDataStorage(models_to_predefined_data(settings.models))
+    storage = InMemoryDataStorage(models_to_predefined_data(settings.models, settings.prompts))
     factory = RecordingTtsEngineFactory(settings=settings)
     engine_manager = TtsEngineManager(
         backendType=settings.backend_type,
@@ -260,7 +260,6 @@ async def synthesize_and_read(settings: Settings) -> StreamedRequest:
                     openai_client=None,
                     settings=settings.normalization,
                     storage=storage,
-                    prompts=settings.prompts,
                 ),
             ).invoke,
         ],

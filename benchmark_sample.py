@@ -297,7 +297,9 @@ class BenchmarkStack:
         self.engines = InstrumentedTtsEngineFactory(settings=settings)
         self.normalization_client = create_openai_client(settings.normalization.openai)
 
-        self.data_storage = InMemoryDataStorage(models_to_predefined_data(settings.models))
+        self.data_storage = InMemoryDataStorage(
+            models_to_predefined_data(settings.models, settings.prompts)
+        )
         self.engine_manager = TtsEngineManager(
             backendType=settings.backend_type,
             cache_half_life_seconds=settings.cache_half_life,
@@ -322,7 +324,6 @@ class BenchmarkStack:
                     openai_client=self.normalization_client,
                     settings=settings.normalization,
                     storage=self.data_storage,
-                    prompts=settings.prompts,
                 ),
             ).invoke,
             self.recorder,
