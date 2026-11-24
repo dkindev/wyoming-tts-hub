@@ -1,4 +1,4 @@
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, fields
 
 import numpy as np
 import pytest
@@ -349,6 +349,47 @@ class TestPredefinedData:
         data = PredefinedData(models=[], voices=[])
         with pytest.raises(FrozenInstanceError):
             data.models = []
+
+
+CLOSED_VALUE_OBJECTS = [
+    pytest.param(ModelInfo(id="v5_6_ru", engine_type=EngineType.SILERO), id="ModelInfo"),
+    pytest.param(
+        Voice(id="v5_6_ru-aidar", name="aidar", speaker="aidar", model_id="v5_6_ru"),
+        id="Voice",
+    ),
+    pytest.param(
+        VoiceNormalization(
+            voice_id="v5_6_ru-aidar",
+            text_format=TextFormat.TEXT,
+            language="ru",
+            type=NormalizationType.SIMPLE,
+            enabled=True,
+        ),
+        id="VoiceNormalization",
+    ),
+    pytest.param(Prompt(id="ru_text", text="Normalize digits", model="qwen3.5:4b"), id="Prompt"),
+    pytest.param(PredefinedData(models=[], voices=[]), id="PredefinedData"),
+]
+
+
+@pytest.mark.parametrize("value_object", CLOSED_VALUE_OBJECTS)
+class TestClosedValueObjects:
+    """A DataStorage value object cannot gain attributes after construction."""
+
+    def test_every_field_refuses_reassignment(self, value_object):
+        """Every declared field is frozen, not just one chosen per class above."""
+        for field in fields(value_object):
+            with pytest.raises(FrozenInstanceError):
+                setattr(value_object, field.name, getattr(value_object, field.name))
+
+    def test_has_no_attribute_dictionary(self, value_object):
+        """A closed value object has no __dict__ to write new attributes into."""
+        assert not hasattr(value_object, "__dict__")
+
+    def test_refuses_a_new_attribute_even_via_object_setattr(self, value_object):
+        """Bypassing the frozen guard still cannot add an attribute to a closed object."""
+        with pytest.raises(AttributeError):
+            object.__setattr__(value_object, "extra_attribute", "value")
 
 
 class TestTTSResult:

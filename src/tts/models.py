@@ -46,7 +46,7 @@ shipping a project, so there is no upstream repository to point a client at.
 """
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Prompt:
     """A reusable LLM prompt, identified by id, for LLM-based Text Normalization."""
 
@@ -55,7 +55,7 @@ class Prompt:
     model: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class VoiceNormalization:
     voice_id: str
     text_format: TextFormat
@@ -65,7 +65,7 @@ class VoiceNormalization:
     prompt_id: str | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ModelInfo:
     """The configuration of one named model a TTS Engine can be built for."""
 
@@ -80,7 +80,7 @@ class ModelInfo:
     upstream_id: str | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Voice:
     id: str
     name: str
@@ -92,7 +92,7 @@ class Voice:
     warmup: bool = False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PredefinedData:
     models: list[ModelInfo]
     voices: list[Voice]
