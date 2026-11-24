@@ -534,6 +534,16 @@ class TestUnreachableNormalizationPrompts:
 
         assert unreachable_normalization_prompts(settings, storage) == {}
 
+    def test_a_tuple_of_model_infos_declares_the_served_languages(self):
+        """Validation reads the immutable snapshot storage hands out."""
+        storage = FakeDataStorage(models=(make_model_info(languages=("ru",)),))
+        settings = NormalizationSettings(
+            text=TextFormatNormalizationSettings(prompts={"ru": "ru_text"})
+        )
+
+        assert isinstance(storage.get_model_infos(), tuple)
+        assert unreachable_normalization_prompts(settings, storage) == {}
+
     def test_a_prompt_keyed_by_a_locale_is_reported(self):
         storage = FakeDataStorage(models=[make_model_info(languages=("ru",))])
         settings = NormalizationSettings(

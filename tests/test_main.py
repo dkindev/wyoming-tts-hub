@@ -209,6 +209,24 @@ class TestValidatePromptReferences:
 
         assert validate_prompt_references(settings, storage) is None
 
+    def test_tuple_snapshots_from_storage_are_still_validated(self):
+        """A Voice normalization held in a tuple is checked like any other."""
+        settings = self.settings(text={"ru": "ghost"})
+        storage = FakeDataStorage(
+            prompts=(self.prompt(),),
+            voice_normalizations=(self.voice_normalization("ru_text"),),
+        )
+
+        assert isinstance(storage.get_voice_normalizations(), tuple)
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_prompt_references(settings, storage)
+
+        message = str(exc_info.value)
+        assert "normalization.text.prompts.ru" in message
+        assert "ghost" in message
+        assert "voice 'v1'" not in message
+
     def test_a_prompt_declared_only_in_the_registry_does_not_resolve(self):
         """A config entry alone does not declare a Prompt; storage must hold it."""
         settings = self.settings(

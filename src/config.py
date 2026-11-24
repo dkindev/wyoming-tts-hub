@@ -1,6 +1,7 @@
 import argparse
 import os
 import re
+from collections.abc import Iterator
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -569,20 +570,8 @@ def get_settings() -> Settings:
     return Settings()
 
 
-def models_to_predefined_data(
-    models: dict[str, ModelConfig], prompts: dict[str, PromptConfig] | None = None
-) -> PredefinedData:
-    """Turn the config.yml `models` and `prompts` blocks into the data the storage indexes.
-
-    A disabled Model Info is dropped here, together with its Voices and their
-    normalization overrides, so it cannot reach discovery or warming at all. An
-    enabled one keeps the `warmup` flags its entry declared. Each `prompts` registry
-    entry becomes a Prompt keyed by its id.
-    """
-    model_infos: list[ModelInfo] = []
-    voices: list[Voice] = []
-    normalizations: list[VoiceNormalization] = []
-
+def _served_models(models: dict[str, ModelConfig]) -> Iterator[tuple[str, ModelConfig]]:
+    """Yield Enabled Model Infos, naming one flagged for warm-up that cannot be served."""
     for model_id, model in models.items():
         if not model.enabled:
             if model.warmup:
@@ -592,36 +581,16 @@ def models_to_predefined_data(
                     model_id=model_id,
                 )
             continue
+        yield model_id, model
 
-        model_infos.append(
-            ModelInfo(
-                id=model_id,
-                engine_type=model.engine_type,
-                languages=tuple(model.languages),
-                upstream_id=(model.upstream_id or "").strip() or model_id,
-                ssml_supported=model.ssml_supported,
-                language_auto_detected=model.language_auto_detected,
-                hash_prefix=model.hash_prefix or None,
-                revision=model.revision or None,
-                warmup=model.warmup,
-            )
-        )
 
+def _voice_normalizations(
+    served: tuple[tuple[str, ModelConfig], ...],
+) -> Iterator[VoiceNormalization]:
+    """Yield the VoiceNormalizations declared by Enabled Model Infos' Voices."""
+    for model_id, model in served:
         for voice in model.voices:
             voice_id = f"{model_id}-{voice.name}"
-            voices.append(
-                Voice(
-                    id=voice_id,
-                    name=voice.name,
-                    speaker=(voice.speaker or "").strip() or voice.name,
-                    model_id=model_id,
-                    ref_audio=voice.ref_audio or None,
-                    ref_text=voice.ref_text or None,
-                    instruct=voice.instruct or None,
-                    warmup=voice.warmup,
-                )
-            )
-
             for language, formats in (voice.normalization or {}).items():
                 for text_format_str, declared in formats.items():
                     try:
@@ -629,25 +598,70 @@ def models_to_predefined_data(
                     except ValueError:
                         continue
 
-                    normalizations.append(
-                        VoiceNormalization(
-                            voice_id=voice_id,
-                            text_format=text_format,
-                            language=language,
-                            type=declared.type,
-                            enabled=declared.enabled,
-                            prompt_id=declared.prompt_id,
-                        )
+                    yield VoiceNormalization(
+                        voice_id=voice_id,
+                        text_format=text_format,
+                        language=language,
+                        type=declared.type,
+                        enabled=declared.enabled,
+                        prompt_id=declared.prompt_id,
                     )
 
-    prompt_values = [
+
+def models_to_predefined_data(
+    models: dict[str, ModelConfig], prompts: dict[str, PromptConfig] | None = None
+) -> PredefinedData:
+    """Turn the config.yml `models` and `prompts` blocks into the data the storage indexes.
+
+    A disabled Model Info is dropped here, together with its Voices and their
+    normalization overrides, so it cannot reach discovery or warming at all. An
+    enabled one keeps the `warmup` flags its entry declared. Each `prompts` registry
+    entry becomes a Prompt keyed by its id. Every collection is built as a tuple.
+    """
+    # Materialised once: the warning for a disabled Model Info is issued here, and every
+    # collection below is built directly from this one view of the Enabled Model Infos.
+    served = tuple(_served_models(models))
+
+    model_infos = tuple(
+        ModelInfo(
+            id=model_id,
+            engine_type=model.engine_type,
+            languages=tuple(model.languages),
+            upstream_id=(model.upstream_id or "").strip() or model_id,
+            ssml_supported=model.ssml_supported,
+            language_auto_detected=model.language_auto_detected,
+            hash_prefix=model.hash_prefix or None,
+            revision=model.revision or None,
+            warmup=model.warmup,
+        )
+        for model_id, model in served
+    )
+
+    voices = tuple(
+        Voice(
+            id=f"{model_id}-{voice.name}",
+            name=voice.name,
+            speaker=(voice.speaker or "").strip() or voice.name,
+            model_id=model_id,
+            ref_audio=voice.ref_audio or None,
+            ref_text=voice.ref_text or None,
+            instruct=voice.instruct or None,
+            warmup=voice.warmup,
+        )
+        for model_id, model in served
+        for voice in model.voices
+    )
+
+    voice_normalizations = tuple(_voice_normalizations(served))
+
+    prompt_values = tuple(
         Prompt(id=prompt_id, text=prompt.text, model=prompt.model)
         for prompt_id, prompt in (prompts or {}).items()
-    ]
+    )
 
     return PredefinedData(
         models=model_infos,
         voices=voices,
-        voice_normalizations=normalizations or None,
+        voice_normalizations=voice_normalizations or None,
         prompts=prompt_values,
     )

@@ -72,15 +72,15 @@ def make_storage(*, languages=(LANGUAGE,), ssml_supported=False):
     """Return storage over one enabled Model Info and its Voices."""
     return InMemoryDataStorage(
         PredefinedData(
-            models=[
+            models=(
                 make_model_info(
                     id=MODEL_ID, languages=tuple(languages), ssml_supported=ssml_supported
                 ),
-            ],
-            voices=[
+            ),
+            voices=(
                 make_voice(voice_id=f"{MODEL_ID}-zebra", name="zebra", model=MODEL_ID),
                 make_voice(voice_id=f"{MODEL_ID}-aidar", name="aidar", model=MODEL_ID),
-            ],
+            ),
         ),
     )
 
@@ -262,8 +262,8 @@ class TestDescribe:
         client = WyomingClient()
         storage = InMemoryDataStorage(
             PredefinedData(
-                models=[make_model_info(id=MODEL_ID, engine_type=engine_type, languages=("ru",))],
-                voices=[make_voice(voice_id=f"{MODEL_ID}-aidar", name="aidar", model=MODEL_ID)],
+                models=(make_model_info(id=MODEL_ID, engine_type=engine_type, languages=("ru",)),),
+                voices=(make_voice(voice_id=f"{MODEL_ID}-aidar", name="aidar", model=MODEL_ID),),
             ),
         )
 
@@ -278,18 +278,18 @@ class TestDescribe:
         client = WyomingClient()
         storage = InMemoryDataStorage(
             PredefinedData(
-                models=[
+                models=(
                     make_model_info(id=MODEL_ID, engine_type=EngineType.SILERO, languages=("ru",)),
                     make_model_info(
                         id=OTHER_MODEL_ID, engine_type=EngineType.QWEN3, languages=("en",)
                     ),
-                ],
-                voices=[
+                ),
+                voices=(
                     make_voice(voice_id=f"{MODEL_ID}-aidar", name="aidar", model=MODEL_ID),
                     make_voice(
                         voice_id=f"{OTHER_MODEL_ID}-vivian", name="vivian", model=OTHER_MODEL_ID
                     ),
-                ],
+                ),
             ),
         )
 
@@ -338,8 +338,16 @@ class TestDescribe:
         assert program.attribution.name == Info.from_event(renamed[0]).tts[0].attribution.name
 
     def test_advertised_voice_languages_are_a_list(self):
-        """The tuple a Model Info holds becomes a list on the Wyoming Voice."""
-        info = _create_wyoming_info(make_storage(languages=("ru", "en-GB")), SERVICE_NAME, True)
+        """Tuple-backed storage still advertises a list of Languages to the client."""
+        storage = InMemoryDataStorage(
+            PredefinedData(
+                models=(make_model_info(id=MODEL_ID, languages=("ru", "en-GB")),),
+                voices=(make_voice(voice_id=f"{MODEL_ID}-aidar", name="aidar", model=MODEL_ID),),
+            )
+        )
+        assert isinstance(storage.get_voices(), tuple)
+
+        info = _create_wyoming_info(storage, SERVICE_NAME, True)
 
         voice = info.tts[0].voices[0]
         assert voice.languages == ["ru", "en-GB"]

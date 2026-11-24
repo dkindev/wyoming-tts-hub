@@ -35,4 +35,4 @@ class TestTranslatingThePromptsRegistry:
         """A config with no `prompts` block still builds storage cleanly."""
         storage = storage_from_settings(Settings(_env_file=None))
 
-        assert storage.get_prompts() == []
+        assert storage.get_prompts() == ()

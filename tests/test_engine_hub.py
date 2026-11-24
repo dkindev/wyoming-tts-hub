@@ -50,15 +50,15 @@ def make_storage(
     """Return storage over one Model Info declaring `languages`, with one Voice on it."""
     return InMemoryDataStorage(
         PredefinedData(
-            models=[
+            models=(
                 make_model_info(
                     id=model_id,
                     languages=tuple(languages),
                     language_auto_detected=auto_detected,
                     ssml_supported=ssml_supported,
-                )
-            ],
-            voices=[make_voice(voice_id=voice_id, name="aidar", model=model_id)],
+                ),
+            ),
+            voices=(make_voice(voice_id=voice_id, name="aidar", model=model_id),),
         ),
     )
 

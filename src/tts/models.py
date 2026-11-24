@@ -94,10 +94,10 @@ class Voice:
 
 @dataclass(frozen=True, slots=True)
 class PredefinedData:
-    models: list[ModelInfo]
-    voices: list[Voice]
-    voice_normalizations: list[VoiceNormalization] | None = None
-    prompts: list[Prompt] | None = None
+    models: tuple[ModelInfo, ...]
+    voices: tuple[Voice, ...]
+    voice_normalizations: tuple[VoiceNormalization, ...] | None = None
+    prompts: tuple[Prompt, ...] | None = None
 
 
 @dataclass(frozen=True)

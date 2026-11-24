@@ -145,6 +145,48 @@ models:
         assert override.prompt_id == "ru_text"
 
 
+class TestConfigurationBuildsImmutableCollections:
+    """The config turns the lists an operator writes into tuples the data holds."""
+
+    def test_models_voices_and_normalizations_are_tuples(self, tmp_path, monkeypatch):
+        body = (
+            MINIMAL_MODEL
+            + """        normalization:
+          ru:
+            text:
+              enabled: true
+              type: openai
+              prompt_id: ru_text
+"""
+        )
+        settings = settings_from_config(tmp_path, body, monkeypatch)
+
+        data = models_to_predefined_data(settings.models)
+
+        assert isinstance(data.models, tuple)
+        assert isinstance(data.voices, tuple)
+        assert isinstance(data.voice_normalizations, tuple)
+        assert [voice.id for voice in data.voices] == ["plain-aidar"]
+        assert [vn.voice_id for vn in data.voice_normalizations] == ["plain-aidar"]
+
+    def test_an_absent_prompt_registry_yields_an_empty_tuple(self):
+        data = models_to_predefined_data(Settings(_env_file=None).models)
+
+        assert data.prompts == ()
+        assert isinstance(data.prompts, tuple)
+
+    def test_a_prompt_registry_yields_a_tuple(self, tmp_path, monkeypatch):
+        config_path = tmp_path / "config.yml"
+        config_path.write_text("prompts:\n  ru_text:\n    text: t\n    model: m\n")
+        monkeypatch.setenv("TTS_CONFIG_PATH", str(config_path))
+        settings = Settings()
+
+        data = models_to_predefined_data(settings.models, settings.prompts)
+
+        assert isinstance(data.prompts, tuple)
+        assert [prompt.id for prompt in data.prompts] == ["ru_text"]
+
+
 class TestEnabledAndWarmupFlags:
     def test_a_disabled_model_contributes_no_model_info_or_voice(self, tmp_path, monkeypatch):
         """A disabled Model Info and its Voices are dropped before indexing."""

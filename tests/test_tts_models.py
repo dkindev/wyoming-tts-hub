@@ -324,38 +324,58 @@ class TestPrompt:
 
 
 class TestPredefinedData:
-    def test_predefined_data_carries_prompts(self):
-        """The domain data can carry the Prompts declared in the config registry."""
-        prompts = [Prompt(id="ru_text", text="Normalize digits", model="qwen3.5:4b")]
+    def test_predefined_data_carries_a_tuple_of_prompts(self):
+        """The domain data carries the Prompts declared in the config registry."""
+        prompts = (Prompt(id="ru_text", text="Normalize digits", model="qwen3.5:4b"),)
 
-        data = PredefinedData(models=[], voices=[], prompts=prompts)
+        data = PredefinedData(models=(), voices=(), prompts=prompts)
 
         assert data.prompts == prompts
+        assert isinstance(data.prompts, tuple)
 
     def test_predefined_data_defaults_to_no_prompts(self):
         """A PredefinedData that declares no Prompts carries none."""
-        assert PredefinedData(models=[], voices=[]).prompts is None
+        assert PredefinedData(models=(), voices=()).prompts is None
 
-    def test_predefined_data_has_models_and_voices(self):
-        """PredefinedData dataclass has models list and voices list."""
-        models = [ModelInfo(id="v3_en", engine_type=EngineType.SILERO)]
-        voices = [
+    def test_predefined_data_has_a_tuple_of_models_and_voices(self):
+        """PredefinedData holds an immutable snapshot of its Models and Voices."""
+        models = (ModelInfo(id="v3_en", engine_type=EngineType.SILERO),)
+        voices = (
             Voice(
                 id="en_US-v3_en-en_0",
                 name="en_0",
                 speaker="en_0",
                 model_id="v3_en",
-            )
-        ]
+            ),
+        )
         data = PredefinedData(models=models, voices=voices)
         assert data.models == models
         assert data.voices == voices
+        assert isinstance(data.models, tuple)
+        assert isinstance(data.voices, tuple)
+
+    def test_predefined_data_carries_a_tuple_of_normalizations(self):
+        """The optional normalization collection is a tuple too, when present."""
+        normalizations = (
+            VoiceNormalization(
+                voice_id="v5_6_ru-aidar",
+                text_format=TextFormat.TEXT,
+                language="ru",
+                type=NormalizationType.SIMPLE,
+                enabled=True,
+            ),
+        )
+
+        data = PredefinedData(models=(), voices=(), voice_normalizations=normalizations)
+
+        assert data.voice_normalizations == normalizations
+        assert isinstance(data.voice_normalizations, tuple)
 
     def test_predefined_data_is_frozen(self):
         """PredefinedData dataclass is immutable (frozen)."""
-        data = PredefinedData(models=[], voices=[])
+        data = PredefinedData(models=(), voices=())
         with pytest.raises(FrozenInstanceError):
-            data.models = []
+            data.models = ()
 
 
 CLOSED_VALUE_OBJECTS = [
@@ -375,7 +395,7 @@ CLOSED_VALUE_OBJECTS = [
         id="VoiceNormalization",
     ),
     pytest.param(Prompt(id="ru_text", text="Normalize digits", model="qwen3.5:4b"), id="Prompt"),
-    pytest.param(PredefinedData(models=[], voices=[]), id="PredefinedData"),
+    pytest.param(PredefinedData(models=(), voices=()), id="PredefinedData"),
 ]
 
 

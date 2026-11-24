@@ -392,8 +392,8 @@ class FakeDataStorage(DataStorage):
         }
         self._prompts = {prompt.id: prompt for prompt in prompts or []}
 
-    def get_voices(self) -> list[Voice]:
-        return list(self._voices.values())
+    def get_voices(self) -> tuple[Voice, ...]:
+        return tuple(self._voices.values())
 
     def get_voice(self, voice_id: str) -> Voice | None:
         return self._voices.get(voice_id)
@@ -401,22 +401,22 @@ class FakeDataStorage(DataStorage):
     def get_model_info(self, model_id: str) -> ModelInfo | None:
         return self._models.get(model_id)
 
-    def get_model_infos(self) -> list[ModelInfo]:
-        return list(self._models.values())
+    def get_model_infos(self) -> tuple[ModelInfo, ...]:
+        return tuple(self._models.values())
 
     def get_voice_normalization(
         self, voice_id: str, text_format: TextFormat, language: str
     ) -> VoiceNormalization | None:
         return self._voice_normalizations.get(f"{voice_id}__{text_format.value}__{language}")
 
-    def get_voice_normalizations(self) -> list[VoiceNormalization]:
-        return list(self._voice_normalizations.values())
+    def get_voice_normalizations(self) -> tuple[VoiceNormalization, ...]:
+        return tuple(self._voice_normalizations.values())
 
     def get_prompt(self, prompt_id: str) -> Prompt | None:
         return self._prompts.get(prompt_id)
 
-    def get_prompts(self) -> list[Prompt]:
-        return list(self._prompts.values())
+    def get_prompts(self) -> tuple[Prompt, ...]:
+        return tuple(self._prompts.values())
 
 
 def make_hub(

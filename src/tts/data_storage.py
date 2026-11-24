@@ -5,7 +5,7 @@ from src.tts.models import ModelInfo, PredefinedData, Prompt, TextFormat, Voice,
 
 class DataStorage(ABC):
     @abstractmethod
-    def get_voices(self) -> list[Voice]:
+    def get_voices(self) -> tuple[Voice, ...]:
         ...
 
     @abstractmethod
@@ -17,7 +17,7 @@ class DataStorage(ABC):
         ...
 
     @abstractmethod
-    def get_model_infos(self) -> list[ModelInfo]:
+    def get_model_infos(self) -> tuple[ModelInfo, ...]:
         ...
 
     @abstractmethod
@@ -27,7 +27,7 @@ class DataStorage(ABC):
         ...
 
     @abstractmethod
-    def get_voice_normalizations(self) -> list[VoiceNormalization]:
+    def get_voice_normalizations(self) -> tuple[VoiceNormalization, ...]:
         ...
 
     @abstractmethod
@@ -35,7 +35,7 @@ class DataStorage(ABC):
         ...
 
     @abstractmethod
-    def get_prompts(self) -> list[Prompt]:
+    def get_prompts(self) -> tuple[Prompt, ...]:
         ...
 
 
@@ -49,12 +49,12 @@ class InMemoryDataStorage(DataStorage):
         self._voices_by_id: dict[str, Voice] = {voice.id: voice for voice in data.voices}
         self._voice_normalizations: dict[str, VoiceNormalization] = {
             f"{vn.voice_id}__{vn.text_format.value}__{vn.language}": vn
-            for vn in (data.voice_normalizations or [])
+            for vn in (data.voice_normalizations or ())
         }
-        self._prompts: dict[str, Prompt] = {prompt.id: prompt for prompt in (data.prompts or [])}
+        self._prompts: dict[str, Prompt] = {prompt.id: prompt for prompt in (data.prompts or ())}
 
-    def get_voices(self) -> list[Voice]:
-        return list(self._voices_by_id.values())
+    def get_voices(self) -> tuple[Voice, ...]:
+        return tuple(self._voices_by_id.values())
 
     def get_voice(self, voice_id: str) -> Voice | None:
         return self._voices_by_id.get(voice_id)
@@ -62,19 +62,19 @@ class InMemoryDataStorage(DataStorage):
     def get_model_info(self, model_id: str) -> ModelInfo | None:
         return self._models.get(model_id)
 
-    def get_model_infos(self) -> list[ModelInfo]:
-        return list(self._models.values())
+    def get_model_infos(self) -> tuple[ModelInfo, ...]:
+        return tuple(self._models.values())
 
     def get_voice_normalization(
         self, voice_id: str, text_format: TextFormat, language: str
     ) -> VoiceNormalization | None:
         return self._voice_normalizations.get(f"{voice_id}__{text_format.value}__{language}")
 
-    def get_voice_normalizations(self) -> list[VoiceNormalization]:
-        return list(self._voice_normalizations.values())
+    def get_voice_normalizations(self) -> tuple[VoiceNormalization, ...]:
+        return tuple(self._voice_normalizations.values())
 
     def get_prompt(self, prompt_id: str) -> Prompt | None:
         return self._prompts.get(prompt_id)
 
-    def get_prompts(self) -> list[Prompt]:
-        return list(self._prompts.values())
+    def get_prompts(self) -> tuple[Prompt, ...]:
+        return tuple(self._prompts.values())
