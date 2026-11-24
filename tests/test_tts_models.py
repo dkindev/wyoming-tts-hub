@@ -66,17 +66,24 @@ class TestModelInfo:
         )
         assert model_info.language_auto_detected is True
 
-    def test_model_info_languages_defaults_to_empty_list(self):
-        """ModelInfo.languages defaults to an empty list."""
+    def test_model_info_languages_defaults_to_empty_tuple(self):
+        """ModelInfo.languages defaults to an empty tuple."""
         model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO)
-        assert model_info.languages == []
+        assert model_info.languages == ()
+        assert isinstance(model_info.languages, tuple)
 
     def test_model_info_languages_stores_declared_languages(self):
-        """ModelInfo stores the declared list of languages."""
-        model_info = ModelInfo(
-            id="test_model", engine_type=EngineType.SILERO, languages=["ru", "en"]
-        )
-        assert model_info.languages == ["ru", "en"]
+        """ModelInfo stores the declared Languages as a tuple."""
+        languages = ("ru", "en")
+        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO, languages=languages)
+        assert model_info.languages == languages
+        assert isinstance(model_info.languages, tuple)
+
+    def test_model_info_does_not_normalize_languages(self):
+        """ModelInfo keeps what a caller gives it; normalizing is the caller's job."""
+        languages = ["ru", "en"]
+        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO, languages=languages)
+        assert model_info.languages is languages
 
     def test_model_info_warmup_defaults_to_false(self):
         """ModelInfo.warmup defaults to False."""
@@ -170,7 +177,7 @@ class TestOldModelNamesAreGone:
             id="v3_en",
             engine_type=EngineType.QWEN3,
             upstream_id="owner/upstream-model",
-            languages=["en", "ru"],
+            languages=("en", "ru"),
             language_auto_detected=True,
             ssml_supported=True,
             warmup=True,
@@ -180,7 +187,7 @@ class TestOldModelNamesAreGone:
             id="v3_en",
             engine_type=EngineType.QWEN3,
             upstream_id="owner/upstream-model",
-            languages=["en", "ru"],
+            languages=("en", "ru"),
             language_auto_detected=True,
             ssml_supported=True,
             warmup=True,

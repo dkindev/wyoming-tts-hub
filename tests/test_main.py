@@ -108,7 +108,7 @@ class TestWarnUnreachablePrompts:
     """An unreachable prompt is reported at startup, and never blocks the server."""
 
     def storage(self, *languages):
-        return FakeDataStorage(models=[make_model_info(languages=list(languages))])
+        return FakeDataStorage(models=[make_model_info(languages=tuple(languages))])
 
     def test_an_unreachable_prompt_is_reported(self):
         settings = NormalizationSettings(

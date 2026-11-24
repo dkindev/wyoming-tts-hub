@@ -597,7 +597,7 @@ def models_to_predefined_data(
             ModelInfo(
                 id=model_id,
                 engine_type=model.engine_type,
-                languages=list(model.languages),
+                languages=tuple(model.languages),
                 upstream_id=(model.upstream_id or "").strip() or model_id,
                 ssml_supported=model.ssml_supported,
                 language_auto_detected=model.language_auto_detected,

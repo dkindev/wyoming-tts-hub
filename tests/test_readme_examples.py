@@ -230,7 +230,7 @@ class TestWhatTheExamplesDeclare:
         for model_id, model_data in written.items():
             model_info = storage.get_model_info(model_id)
             assert model_info is not None, f"{model_id} was not served at all"
-            assert model_info.languages == model_data["languages"]
+            assert model_info.languages == tuple(model_data["languages"])
 
             for voice_data in model_data.get("voices", []):
                 voice = storage.get_voice(f"{model_id}-{voice_data['name']}")

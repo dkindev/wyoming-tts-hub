@@ -527,7 +527,7 @@ class TestUnreachableNormalizationPrompts:
     """A prompt no served Model Info declares is reported rather than sitting unused."""
 
     def test_a_prompt_for_a_served_language_is_not_reported(self):
-        storage = FakeDataStorage(models=[make_model_info(languages=["ru"])])
+        storage = FakeDataStorage(models=[make_model_info(languages=("ru",))])
         settings = NormalizationSettings(
             text=TextFormatNormalizationSettings(prompts={"ru": "ru_text"})
         )
@@ -535,7 +535,7 @@ class TestUnreachableNormalizationPrompts:
         assert unreachable_normalization_prompts(settings, storage) == {}
 
     def test_a_prompt_keyed_by_a_locale_is_reported(self):
-        storage = FakeDataStorage(models=[make_model_info(languages=["ru"])])
+        storage = FakeDataStorage(models=[make_model_info(languages=("ru",))])
         settings = NormalizationSettings(
             text=TextFormatNormalizationSettings(prompts={"ru_RU": "ru_text"})
         )
@@ -543,7 +543,7 @@ class TestUnreachableNormalizationPrompts:
         assert unreachable_normalization_prompts(settings, storage) == {"text": {"ru_RU"}}
 
     def test_it_is_reported_per_text_format(self):
-        storage = FakeDataStorage(models=[make_model_info(languages=["ru"])])
+        storage = FakeDataStorage(models=[make_model_info(languages=("ru",))])
         settings = NormalizationSettings(
             text=TextFormatNormalizationSettings(prompts={"ru": "ru_text"}),
             ssml=TextFormatNormalizationSettings(prompts={"en_US": "en_text"}),
@@ -552,7 +552,7 @@ class TestUnreachableNormalizationPrompts:
         assert unreachable_normalization_prompts(settings, storage) == {"ssml": {"en_US"}}
 
     def test_no_prompts_reports_nothing(self):
-        storage = FakeDataStorage(models=[make_model_info(languages=["ru"])])
+        storage = FakeDataStorage(models=[make_model_info(languages=("ru",))])
 
         assert unreachable_normalization_prompts(NormalizationSettings(), storage) == {}
 

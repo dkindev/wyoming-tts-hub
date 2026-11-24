@@ -37,7 +37,7 @@ def _create_wyoming_info(data_storage: DataStorage, service_name: str, streaming
                     url=ENGINE_REPO_URLS[engine_type],
                 ),
                 installed=True,
-                languages=model_info.languages,
+                languages=list(model_info.languages),
                 version=None,
             )
         )

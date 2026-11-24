@@ -57,6 +57,28 @@ models:
 
 
 class TestParsingTheModelsBlock:
+    def test_declared_languages_reach_the_model_info_as_a_tuple(self, tmp_path, monkeypatch):
+        """Config declares a list, but the served Model Info holds an immutable tuple."""
+        storage = storage_from_settings(
+            settings_from_config(
+                tmp_path,
+                """
+models:
+  multi:
+    engine_type: silero
+    languages: [ru, en]
+    voices:
+      - name: aidar
+""",
+                monkeypatch,
+            )
+        )
+
+        model_info = storage.get_model_info("multi")
+        assert model_info is not None
+        assert model_info.languages == ("ru", "en")
+        assert isinstance(model_info.languages, tuple)
+
     def test_a_model_that_says_nothing_extra_is_enabled_and_cold(self, tmp_path, monkeypatch):
         """Absent flags take their defaults: served, but not warmed at startup."""
         storage = storage_from_settings(settings_from_config(tmp_path, MINIMAL_MODEL, monkeypatch))

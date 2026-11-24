@@ -15,7 +15,7 @@ from wyoming.tts import (
 )
 
 from src import PROJECT_NAME, __metadata__
-from src.handler import TtsEngineHubEventHandler
+from src.handler import TtsEngineHubEventHandler, _create_wyoming_info
 from src.tts.data_storage import InMemoryDataStorage
 from src.tts.middleware import ResolveLanguageMiddleware
 from src.tts.models import ENGINE_REPO_URLS, EngineType, PredefinedData, TtsResult
@@ -74,7 +74,7 @@ def make_storage(*, languages=(LANGUAGE,), ssml_supported=False):
         PredefinedData(
             models=[
                 make_model_info(
-                    id=MODEL_ID, languages=list(languages), ssml_supported=ssml_supported
+                    id=MODEL_ID, languages=tuple(languages), ssml_supported=ssml_supported
                 ),
             ],
             voices=[
@@ -262,7 +262,7 @@ class TestDescribe:
         client = WyomingClient()
         storage = InMemoryDataStorage(
             PredefinedData(
-                models=[make_model_info(id=MODEL_ID, engine_type=engine_type, languages=["ru"])],
+                models=[make_model_info(id=MODEL_ID, engine_type=engine_type, languages=("ru",))],
                 voices=[make_voice(voice_id=f"{MODEL_ID}-aidar", name="aidar", model=MODEL_ID)],
             ),
         )
@@ -279,9 +279,9 @@ class TestDescribe:
         storage = InMemoryDataStorage(
             PredefinedData(
                 models=[
-                    make_model_info(id=MODEL_ID, engine_type=EngineType.SILERO, languages=["ru"]),
+                    make_model_info(id=MODEL_ID, engine_type=EngineType.SILERO, languages=("ru",)),
                     make_model_info(
-                        id=OTHER_MODEL_ID, engine_type=EngineType.QWEN3, languages=["en"]
+                        id=OTHER_MODEL_ID, engine_type=EngineType.QWEN3, languages=("en",)
                     ),
                 ],
                 voices=[
@@ -336,6 +336,14 @@ class TestDescribe:
         program = Info.from_event(after_renaming[0]).tts[0]
         assert program.name == "Kitchen Speaker"
         assert program.attribution.name == Info.from_event(renamed[0]).tts[0].attribution.name
+
+    def test_advertised_voice_languages_are_a_list(self):
+        """The tuple a Model Info holds becomes a list on the Wyoming Voice."""
+        info = _create_wyoming_info(make_storage(languages=("ru", "en-GB")), SERVICE_NAME, True)
+
+        voice = info.tts[0].voices[0]
+        assert voice.languages == ["ru", "en-GB"]
+        assert isinstance(voice.languages, list)
 
     async def test_each_voice_reports_its_model_info_languages(self):
         client = WyomingClient()

@@ -50,7 +50,7 @@ def make_engine(
     """
     built_dir = make_models_dir(tmp_path, registry_yaml, model_files)
     return SileroTtsEngine(
-        model_info=ModelInfo(id=model_id, engine_type=EngineType.SILERO, languages=languages or []),
+        model_info=ModelInfo(id=model_id, engine_type=EngineType.SILERO, languages=languages or ()),
         device=device,
         sample_rate=sample_rate,
         models_dir=built_dir if models_dir is None else models_dir,
@@ -117,7 +117,7 @@ class TestResolveModelSection:
                     example: 'Hello from en_0'
         """
         engine = make_engine(tmp_path, registry, {"en": ["v3_en"]})
-        model_info = ModelInfo(id="v3_en", engine_type=EngineType.SILERO, languages=["en"])
+        model_info = ModelInfo(id="v3_en", engine_type=EngineType.SILERO, languages=("en",))
 
         model_path, sample_rates, example_text, speakers = engine._resolve_model_metadata(
             model_info
@@ -144,7 +144,7 @@ class TestResolveModelSection:
                 example: 'Пример'
         """
         engine = make_engine(tmp_path, registry, {"cyrillic": ["v4_cyrillic"]})
-        model_info = ModelInfo(id="v4_cyrillic", engine_type=EngineType.SILERO, languages=["ru"])
+        model_info = ModelInfo(id="v4_cyrillic", engine_type=EngineType.SILERO, languages=("ru",))
 
         model_path, sample_rates, _, _ = engine._resolve_model_metadata(model_info)
 
@@ -169,7 +169,7 @@ class TestResolveModelSection:
                     example: 'Привет'
         """
         engine = make_engine(tmp_path, registry, {"multi": ["multi_v2"]})
-        model_info = ModelInfo(id="multi_v2", engine_type=EngineType.SILERO, languages=["ru", "en"])
+        model_info = ModelInfo(id="multi_v2", engine_type=EngineType.SILERO, languages=("ru", "en"))
 
         model_path, sample_rates, _, speakers = engine._resolve_model_metadata(model_info)
 
@@ -187,7 +187,7 @@ class TestResolveModelSection:
                 package: 'http://example/v5_6_ru.pt'
         """
         engine = make_engine(tmp_path, registry, {"ru": ["v5_6_ru"]})
-        model_info = ModelInfo(id="v4_indic", engine_type=EngineType.SILERO, languages=["en"])
+        model_info = ModelInfo(id="v4_indic", engine_type=EngineType.SILERO, languages=("en",))
 
         with pytest.raises(RuntimeError) as exc_info:
             engine._resolve_model_metadata(model_info)
@@ -211,7 +211,7 @@ class TestResolveModelSection:
                 example: 'Пример'
         """
         engine = make_engine(tmp_path, registry, {})
-        model_info = ModelInfo(id="v4_cyrillic", engine_type=EngineType.SILERO, languages=["ru"])
+        model_info = ModelInfo(id="v4_cyrillic", engine_type=EngineType.SILERO, languages=("ru",))
 
         with unittest.mock.patch(
             "src.tts.silero_engine.torch.hub.download_url_to_file"
@@ -246,7 +246,7 @@ class TestResolveModelSection:
         model_info = ModelInfo(
             id="my-local-en",
             engine_type=EngineType.SILERO,
-            languages=["en"],
+            languages=("en",),
             upstream_id="v3_en",
         )
 
@@ -273,7 +273,7 @@ class TestResolveModelSection:
         model_info = ModelInfo(
             id="my-local-en",
             engine_type=EngineType.SILERO,
-            languages=["en"],
+            languages=("en",),
             upstream_id="v3_en",
         )
 
@@ -300,7 +300,7 @@ class TestResolveModelSection:
         model_info = ModelInfo(
             id="my-local-en",
             engine_type=EngineType.SILERO,
-            languages=["en"],
+            languages=("en",),
             upstream_id="v9_ghost",
         )
 
@@ -323,7 +323,7 @@ class TestResolveModelSection:
         model_info = ModelInfo(
             id="my-local-en",
             engine_type=EngineType.SILERO,
-            languages=["en"],
+            languages=("en",),
             upstream_id="v3_en",
         )
 
@@ -353,7 +353,7 @@ class TestResolveModelSection:
         model_info = ModelInfo(
             id="v3_en",
             engine_type=EngineType.SILERO,
-            languages=["en"],
+            languages=("en",),
             upstream_id=upstream_id,
         )
 
@@ -373,7 +373,7 @@ class TestResolveModelSection:
                 sample_rate: [48000]
         """
         engine = make_engine(tmp_path, registry, {"en": ["v3_en"]})
-        model_info = ModelInfo(id="v3_en", engine_type=EngineType.SILERO, languages=["en"])
+        model_info = ModelInfo(id="v3_en", engine_type=EngineType.SILERO, languages=("en",))
 
         assert not hasattr(engine, "_config")
         model_path, _, _, _ = engine._resolve_model_metadata(model_info)
@@ -480,7 +480,7 @@ class TestDefaultModelsDirectory:
             self.REGISTRY,
             {"ru": ["v5_6_ru"]},
             model_id="v5_6_ru",
-            languages=["ru"],
+            languages=("ru",),
             models_dir=Settings().models_dir,
         )
 
@@ -498,7 +498,7 @@ class TestDefaultModelsDirectory:
             self.REGISTRY,
             {},
             model_id="v5_6_ru",
-            languages=["ru"],
+            languages=("ru",),
             models_dir=Settings().models_dir,
         )
 

@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum, unique
 
 import numpy as np
@@ -73,7 +73,7 @@ class ModelInfo:
     engine_type: EngineType
     ssml_supported: bool = False
     language_auto_detected: bool = False
-    languages: list[str] = field(default_factory=list)
+    languages: tuple[str, ...] = ()
     warmup: bool = False
     hash_prefix: str | None = None
     revision: str | None = None

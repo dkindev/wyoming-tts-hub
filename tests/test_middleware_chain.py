@@ -50,7 +50,7 @@ def make_storage(*, overrides=(), languages=(LANGUAGE,), auto_detected=False):
     return FakeDataStorage(
         models=[
             make_model_info(
-                id=MODEL_ID, languages=list(languages), language_auto_detected=auto_detected
+                id=MODEL_ID, languages=tuple(languages), language_auto_detected=auto_detected
             )
         ],
         voices=[make_voice(voice_id=VOICE_ID, name="aidar", model=MODEL_ID)],
@@ -210,7 +210,7 @@ class TestSynthesisContextModelInfo:
 
     def test_context_exposes_the_model_info_it_was_given(self):
         """The Model Info handed to the context reaches middleware under its own name."""
-        model_info = make_model_info(id=MODEL_ID, languages=[LANGUAGE])
+        model_info = make_model_info(id=MODEL_ID, languages=(LANGUAGE,))
         voice = make_voice(voice_id=VOICE_ID, name="aidar", model=MODEL_ID)
 
         ctx = SynthesisContext("hello", model_info, voice, TextFormat.TEXT)

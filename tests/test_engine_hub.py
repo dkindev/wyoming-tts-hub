@@ -53,7 +53,7 @@ def make_storage(
             models=[
                 make_model_info(
                     id=model_id,
-                    languages=list(languages),
+                    languages=tuple(languages),
                     language_auto_detected=auto_detected,
                     ssml_supported=ssml_supported,
                 )
@@ -341,7 +341,7 @@ class TestLanguageValidation:
         message as one of the Model Info's declared Languages.
         """
         engine = make_engine(model_id=LANGUAGE_MODEL_ID)
-        hub = self.make_language_hub(engine=engine, languages=["ru"])
+        hub = self.make_language_hub(engine=engine, languages=("ru",))
 
         with pytest.raises(ValueError) as exc_info:
             await collect_hub_sentences(hub, "hello", LANGUAGE_VOICE_ID, language="en")
@@ -354,7 +354,7 @@ class TestLanguageValidation:
     async def test_declared_language_reaches_the_engine(self):
         """A Language the Model Info declares is accepted and passed through untouched."""
         engine = make_engine()
-        hub = make_hub(engine=engine, storage=make_storage(languages=["ru", "en"]))
+        hub = make_hub(engine=engine, storage=make_storage(languages=("ru", "en")))
 
         await collect_hub_sentences(hub, "hello", VOICE_ID, language="en")
 
@@ -363,7 +363,7 @@ class TestLanguageValidation:
     async def test_absent_language_is_filled_in_from_the_model_info_sole_language(self):
         """No Language against a Model Info declaring one Language synthesizes in it."""
         engine = make_engine(model_id=LANGUAGE_MODEL_ID)
-        hub = self.make_language_hub(engine=engine, languages=["ru"])
+        hub = self.make_language_hub(engine=engine, languages=("ru",))
 
         await collect_hub_sentences(hub, "hello", LANGUAGE_VOICE_ID)
 
@@ -372,7 +372,7 @@ class TestLanguageValidation:
     async def test_absent_language_reaches_no_engine_for_an_auto_detecting_model_info(self):
         """A Model Info that auto-detects is asked to synthesize without a Language."""
         engine = make_engine(model_id=LANGUAGE_MODEL_ID)
-        hub = self.make_language_hub(engine=engine, languages=["ru"], auto_detected=True)
+        hub = self.make_language_hub(engine=engine, languages=("ru",), auto_detected=True)
 
         await collect_hub_sentences(hub, "hello", LANGUAGE_VOICE_ID)
 
@@ -395,7 +395,7 @@ class TestLanguageValidation:
         """
         engine = make_engine(model_id=LANGUAGE_MODEL_ID)
         hub = self.make_language_hub(
-            engine=engine, languages=["ru", "en"], auto_detected=auto_detected
+            engine=engine, languages=("ru", "en"), auto_detected=auto_detected
         )
 
         if expected == "error":
@@ -414,7 +414,7 @@ class TestLanguageValidation:
     async def test_absent_language_against_a_model_info_declaring_none_is_rejected(self):
         """Nothing to validate against and nothing to resolve from is still an error."""
         engine = make_engine(model_id=LANGUAGE_MODEL_ID)
-        hub = self.make_language_hub(engine=engine, languages=[])
+        hub = self.make_language_hub(engine=engine, languages=())
 
         with pytest.raises(ValueError):
             await collect_hub_sentences(hub, "hello", LANGUAGE_VOICE_ID)
@@ -428,7 +428,7 @@ class TestLanguageValidation:
         debugging it looking in the wrong place.
         """
         engine = make_engine(model_id=LANGUAGE_MODEL_ID)
-        hub = self.make_language_hub(engine=engine, languages=[])
+        hub = self.make_language_hub(engine=engine, languages=())
 
         with pytest.raises(ValueError) as exc_info:
             await collect_hub_sentences(hub, "hello", LANGUAGE_VOICE_ID, language="en")
@@ -441,7 +441,7 @@ class TestLanguageValidation:
     async def test_language_against_an_auto_detecting_model_info_declaring_none_is_accepted(self):
         """Nothing to validate against, and the Model Info decides, so it proceeds."""
         engine = make_engine(model_id=LANGUAGE_MODEL_ID)
-        hub = self.make_language_hub(engine=engine, languages=[], auto_detected=True)
+        hub = self.make_language_hub(engine=engine, languages=(), auto_detected=True)
 
         await collect_hub_sentences(hub, "hello", LANGUAGE_VOICE_ID, language="en")
 
@@ -460,7 +460,7 @@ class TestLanguageValidation:
         hub = make_hub(
             engine=engine,
             middlewares=[ResolveLanguageMiddleware().invoke, record_language],
-            storage=make_storage(languages=["ru", "en"]),
+            storage=make_storage(languages=("ru", "en")),
         )
 
         await collect_hub_sentences(hub, "hello", VOICE_ID, language="en")
@@ -483,7 +483,7 @@ class TestLanguageValidation:
             engine=engine,
             middlewares=[record_pre_processing],
             storage=make_storage(
-                model_id=LANGUAGE_MODEL_ID, voice_id=LANGUAGE_VOICE_ID, languages=["ru"]
+                model_id=LANGUAGE_MODEL_ID, voice_id=LANGUAGE_VOICE_ID, languages=("ru",)
             ),
             engine_manager=engine_manager,
         )
@@ -502,7 +502,7 @@ class TestLanguageValidation:
         hub = make_hub(
             engine=engine,
             storage=make_storage(
-                model_id=LANGUAGE_MODEL_ID, voice_id=LANGUAGE_VOICE_ID, languages=["ru"]
+                model_id=LANGUAGE_MODEL_ID, voice_id=LANGUAGE_VOICE_ID, languages=("ru",)
             ),
             engine_manager=engine_manager,
         )
@@ -521,7 +521,7 @@ class TestTextFormatValidation:
             storage=make_storage(
                 model_id=TEXT_FORMAT_MODEL_ID,
                 voice_id=TEXT_FORMAT_VOICE_ID,
-                languages=["ru"],
+                languages=("ru",),
                 ssml_supported=ssml_supported,
             ),
             engine_manager=engine_manager,
@@ -581,7 +581,7 @@ class TestTextFormatValidation:
             storage=make_storage(
                 model_id=TEXT_FORMAT_MODEL_ID,
                 voice_id=TEXT_FORMAT_VOICE_ID,
-                languages=["ru"],
+                languages=("ru",),
                 ssml_supported=False,
             ),
             engine_manager=engine_manager,
