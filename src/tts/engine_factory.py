@@ -1,8 +1,10 @@
+import os
 from collections.abc import Callable
 
 from src.config import Settings
 from src.tts.engine import TtsEngine
 from src.tts.models import ModelInfo
+from src.tts.openai_engine import OpenAiTtsEngine
 from src.tts.qwen3_engine import Qwen3TtsEngine
 from src.tts.silero_engine import SileroTtsEngine
 
@@ -25,7 +27,35 @@ class TtsEngineFactory:
                 models_dir=settings.models_dir,
                 voice_prompt_capacity=settings.max_voice_prompts,
             ),
+            "proxy__openai": self._create_openai_engine,
         }
+
+    @staticmethod
+    def _create_openai_engine(model_info: ModelInfo) -> OpenAiTtsEngine:
+        """Build a Proxy engine from the service it names and its process-environment key.
+
+        The named variable is the only source of the key: no dotenv file and no
+        conventional provider variable is consulted on the model's behalf.
+        """
+        proxy_config = model_info.proxy_config
+        if proxy_config is None:
+            raise ValueError(
+                f"Model '{model_info.id}' declares the openai backend without a proxy_config"
+            )
+
+        variable = proxy_config.api_key_env
+        api_key = os.environ.get(variable, "").strip() if variable else ""
+        if not api_key:
+            raise ValueError(
+                f"Model '{model_info.id}' names environment variable '{variable}' in "
+                "api_key_env, but it is unset or empty in the process environment"
+            )
+
+        return OpenAiTtsEngine(
+            model_info=model_info,
+            base_url=proxy_config.base_url,
+            api_key=api_key,
+        )
 
     def create(self, model_info: ModelInfo) -> TtsEngine:
         """Build the engine a Model Info declares through its family and backend."""

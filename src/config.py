@@ -22,6 +22,7 @@ from src.tts.models import (
     NormalizationType,
     PredefinedData,
     Prompt,
+    ProxyConfig,
     TextFormat,
     Voice,
     VoiceNormalization,
@@ -94,12 +95,25 @@ class VoiceConfig(BaseModel):
         return value
 
 
+class ProxyEndpointConfig(BaseModel):
+    """How a Proxy Model Info reaches its provider, declared in config.yml."""
+
+    base_url: str
+    """The provider service's API base URL."""
+
+    api_key_env: str
+    """The process environment variable holding the API key. Mandatory, with no fallback."""
+
+
 class ModelConfig(BaseModel):
     """A Model Info and its Voices, keyed by model id in config.yml."""
 
     engine_type: EngineType
     backend_type: BackendType = BackendType.TORCH
     """The backend that executes this Model Info. An absent value means torch."""
+
+    proxy_config: ProxyEndpointConfig | None = None
+    """The provider connection a Proxy Model Info delegates to. Not needed by local models."""
 
     languages: list[str]
     ssml_supported: bool = False
@@ -639,6 +653,14 @@ def models_to_predefined_data(
             id=model_id,
             engine_type=model.engine_type,
             backend_type=model.backend_type,
+            proxy_config=(
+                ProxyConfig(
+                    base_url=model.proxy_config.base_url,
+                    api_key_env=model.proxy_config.api_key_env,
+                )
+                if model.proxy_config is not None
+                else None
+            ),
             languages=tuple(model.languages),
             upstream_id=(model.upstream_id or "").strip() or model_id,
             ssml_supported=model.ssml_supported,

@@ -26,13 +26,13 @@ class BackendType(Enum):
 class EngineType(Enum):
     SILERO = "silero"
     QWEN3 = "qwen3"
-    OPENAI = "openai"
+    PROXY = "proxy"
 
 
 ENGINE_REPO_URLS: dict[EngineType, str] = {
     EngineType.SILERO: "https://github.com/snakers4/silero-models",
     EngineType.QWEN3: "https://github.com/QwenLM/Qwen3-TTS",
-    EngineType.OPENAI: "https://openai.com",
+    EngineType.PROXY: "https://platform.openai.com/docs/guides/text-to-speech",
 }
 """Where each TTS Engine family comes from, keyed by the family itself.
 
@@ -42,9 +42,17 @@ not mean editing the protocol handler. The family values stay the bare names a d
 writes and the Engine Factory keys its builders on, so carrying a URL here cannot change
 what `engine_type: silero` parses as.
 
-The OpenAI-compatible family points at the vendor's site: it speaks an API rather than
-shipping a project, so there is no upstream repository to point a client at.
+The Proxy family points at the provider's TTS guide rather than a repository: it speaks
+an API rather than shipping a project, so there is no upstream code to point a client at.
 """
+
+
+@dataclass(frozen=True, slots=True)
+class ProxyConfig:
+    """Where a Proxy Model Info reaches its provider and which key variable it uses."""
+
+    base_url: str
+    api_key_env: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +88,7 @@ class ModelInfo:
     revision: str | None = None
     upstream_id: str | None = None
     backend_type: BackendType = BackendType.TORCH
+    proxy_config: ProxyConfig | None = None
 
 
 @dataclass(frozen=True, slots=True)

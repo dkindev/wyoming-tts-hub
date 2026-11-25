@@ -1,0 +1,329 @@
+"""A Proxy Model Info delegates synthesis to a provider through the OpenAI backend.
+
+The seams here are the public ones: the config-to-domain conversion, the Engine
+Factory that resolves the named key, and the provider client boundary the OpenAI
+TTS Engine speaks to.
+"""
+
+import struct
+import unittest.mock
+
+import pytest
+
+from src.config import Settings, models_to_predefined_data
+from src.tts.data_storage import InMemoryDataStorage
+from src.tts.engine_factory import TtsEngineFactory
+from src.tts.models import BackendType, EngineType, ModelInfo, ProxyConfig, TextFormat
+from src.tts.openai_engine import OpenAiTtsEngine
+from tests.helpers import make_model_info, make_voice
+
+BASE_URL = "https://api.openai.com/v1"
+KEY_VARIABLE = "TTS_HUB_PROXY_KEY"
+MODEL_ID = "openai_hd"
+UPSTREAM_ID = "tts-1-hd"
+
+PROXY_MODEL = f"""
+models:
+  {MODEL_ID}:
+    engine_type: proxy
+    backend_type: openai
+    languages: [en]
+    ssml_supported: false
+    upstream_id: {UPSTREAM_ID}
+    proxy_config:
+      base_url: {BASE_URL}
+      api_key_env: {KEY_VARIABLE}
+    voices:
+      - name: alloy
+        speaker: alloy
+"""
+
+
+def settings_from_yaml(tmp_path, monkeypatch, body: str) -> Settings:
+    """Read exactly this YAML, with no other source winning."""
+    path = tmp_path / "config.yml"
+    path.write_text(body)
+    monkeypatch.setenv("TTS_CONFIG_PATH", str(path))
+    return Settings()
+
+
+class TestProxyConfigReachesTheDomain:
+    def test_a_proxy_models_config_is_carried_into_the_model_info(self, tmp_path, monkeypatch):
+        """The base URL and named key variable survive configuration and storage."""
+        settings = settings_from_yaml(tmp_path, monkeypatch, PROXY_MODEL)
+        storage = InMemoryDataStorage(models_to_predefined_data(settings.models))
+
+        model_info = storage.get_model_info(MODEL_ID)
+        assert model_info is not None
+        assert model_info.engine_type is EngineType.PROXY
+        assert model_info.backend_type is BackendType.OPENAI
+        assert model_info.upstream_id == UPSTREAM_ID
+        assert model_info.proxy_config == ProxyConfig(base_url=BASE_URL, api_key_env=KEY_VARIABLE)
+
+    def test_a_proxy_config_names_the_key_variable_as_mandatory(self, tmp_path, monkeypatch):
+        """A proxy config that names no variable is refused, naming the model and field."""
+        body = PROXY_MODEL.replace(f"      api_key_env: {KEY_VARIABLE}\n", "")
+
+        with pytest.raises(ValueError) as exc_info:
+            settings_from_yaml(tmp_path, monkeypatch, body)
+
+        message = str(exc_info.value)
+        assert MODEL_ID in message
+        assert "api_key_env" in message
+
+
+def proxy_model_info(**overrides) -> ModelInfo:
+    """A Proxy Model Info on the OpenAI backend, with the given overrides."""
+    values = {
+        "id": MODEL_ID,
+        "engine_type": EngineType.PROXY,
+        "backend_type": BackendType.OPENAI,
+        "upstream_id": UPSTREAM_ID,
+        "proxy_config": ProxyConfig(base_url=BASE_URL, api_key_env=KEY_VARIABLE),
+    }
+    values.update(overrides)
+    return make_model_info(**values)
+
+
+class TestFactoryResolvesTheNamedKey:
+    def test_a_proxy_model_on_openai_builds_an_openai_engine(self, monkeypatch):
+        """The family/backend pair declared by a Proxy Model Info selects its engine."""
+        monkeypatch.setenv(KEY_VARIABLE, "sk-provider-key")
+
+        engine = TtsEngineFactory(settings=Settings(_env_file=None)).create(proxy_model_info())
+
+        assert isinstance(engine, OpenAiTtsEngine)
+        assert engine.model_info.id == MODEL_ID
+
+    def test_an_unset_key_variable_fails_naming_the_model_and_the_variable(self, monkeypatch):
+        """Construction fails at the factory, pointing at the entry to fix."""
+        monkeypatch.delenv(KEY_VARIABLE, raising=False)
+
+        with pytest.raises(ValueError) as exc_info:
+            TtsEngineFactory(settings=Settings(_env_file=None)).create(proxy_model_info())
+
+        message = str(exc_info.value)
+        assert MODEL_ID in message
+        assert KEY_VARIABLE in message
+
+    def test_an_empty_key_variable_fails_naming_the_model_and_the_variable(self, monkeypatch):
+        """An empty value is no key at all, not a usable credential."""
+        monkeypatch.setenv(KEY_VARIABLE, "  ")
+
+        with pytest.raises(ValueError) as exc_info:
+            TtsEngineFactory(settings=Settings(_env_file=None)).create(proxy_model_info())
+
+        message = str(exc_info.value)
+        assert MODEL_ID in message
+        assert KEY_VARIABLE in message
+
+    def test_no_dotenv_or_standard_name_supplies_a_missing_key(self, tmp_path, monkeypatch):
+        """Only the process environment variable the model names counts."""
+        (tmp_path / ".env").write_text(f"{KEY_VARIABLE}=sk-from-dotenv\n")
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-standard-name")
+        monkeypatch.delenv(KEY_VARIABLE, raising=False)
+
+        with pytest.raises(ValueError) as exc_info:
+            TtsEngineFactory(settings=Settings(_env_file=None)).create(proxy_model_info())
+
+        assert KEY_VARIABLE in str(exc_info.value)
+
+    def test_a_proxy_model_without_a_proxy_config_is_refused_by_name(self, monkeypatch):
+        """The OpenAI backend cannot build an engine with no service to connect to."""
+        monkeypatch.setenv(KEY_VARIABLE, "sk-provider-key")
+
+        with pytest.raises(ValueError) as exc_info:
+            TtsEngineFactory(settings=Settings(_env_file=None)).create(
+                proxy_model_info(proxy_config=None)
+            )
+
+        assert MODEL_ID in str(exc_info.value)
+
+
+async def byte_chunks(*chunks: bytes):
+    """Yield provider response bytes one at a time, as the audio API streams them."""
+    for chunk in chunks:
+        yield chunk
+
+
+def provider_response(*chunks: bytes):
+    """The SDK's binary response, whose bytes are read through `aiter_bytes()`."""
+    response = unittest.mock.MagicMock()
+    response.aiter_bytes = unittest.mock.MagicMock(return_value=byte_chunks(*chunks))
+    return response
+
+
+@pytest.fixture
+def provider(monkeypatch):
+    """A mocked provider client and the constructor the engine calls to build it."""
+    client = unittest.mock.MagicMock()
+    client.audio.speech.create = unittest.mock.AsyncMock()
+    client.close = unittest.mock.AsyncMock()
+    constructor = unittest.mock.MagicMock(return_value=client)
+    monkeypatch.setattr("src.tts.openai_engine.AsyncOpenAI", constructor)
+    return client, constructor
+
+
+def build_engine(monkeypatch) -> OpenAiTtsEngine:
+    """Build the factory-resolved engine under test with a key in the process environment."""
+    monkeypatch.setenv(KEY_VARIABLE, "sk-provider-key")
+    return TtsEngineFactory(settings=Settings(_env_file=None)).create(proxy_model_info())
+
+
+def proxy_voice(*, instruct: str | None = None):
+    """The Voice a Proxy Model Info speaks with, mapping to the provider's `alloy`."""
+    return make_voice(
+        voice_id=f"{MODEL_ID}-alloy",
+        name="alloy",
+        speaker="alloy",
+        model=MODEL_ID,
+        instruct=instruct,
+    )
+
+
+@pytest.mark.asyncio
+class TestProviderBoundary:
+    async def test_warmup_builds_the_client_without_a_request(self, monkeypatch, provider):
+        """The client is ready before synthesis, but warming makes no provider call."""
+        client, constructor = provider
+        engine = build_engine(monkeypatch)
+
+        await engine.warmup()
+
+        constructor.assert_called_once_with(base_url=BASE_URL, api_key="sk-provider-key")
+        client.audio.speech.create.assert_not_awaited()
+
+    async def test_synthesis_maps_the_model_voice_sentence_and_pcm_format(
+        self, monkeypatch, provider
+    ):
+        """Every sentence is sent to the provider with the local Voice's mapping."""
+        client, _ = provider
+        client.audio.speech.create.return_value = provider_response()
+        engine = build_engine(monkeypatch)
+        voice = proxy_voice(instruct="Speak slowly and calmly.")
+
+        [result async for result in engine.synthesize_pcm("Hello there.", voice, TextFormat.TEXT)]
+
+        request = client.audio.speech.create.await_args.kwargs
+        assert request["model"] == UPSTREAM_ID
+        assert request["voice"] == "alloy"
+        assert request["input"] == "Hello there."
+        assert request["response_format"] == "pcm"
+        assert request["instructions"] == "Speak slowly and calmly."
+
+    async def test_a_voice_without_an_instruction_sends_no_instructions(
+        self, monkeypatch, provider
+    ):
+        """An absent or blank instruct is not forwarded as an empty instruction."""
+        client, _ = provider
+        client.audio.speech.create.return_value = provider_response()
+        engine = build_engine(monkeypatch)
+
+        [result async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)]
+
+        assert "instructions" not in client.audio.speech.create.await_args.kwargs
+
+    async def test_streamed_audio_is_reported_as_24k_16bit_mono(self, monkeypatch, provider):
+        """The provider's PCM is handed to the Hub with the format it actually has."""
+        client, _ = provider
+        samples = struct.pack("<5h", 10, -20, 30, -40, 50)
+        response = provider_response(samples[:4], samples[4:])
+        client.audio.speech.create.return_value = response
+        engine = build_engine(monkeypatch)
+
+        results = [
+            result async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)
+        ]
+
+        response.aiter_bytes.assert_called_once()
+        assert len(results) == 2
+        assert all(
+            (result.sample_rate, result.bytes_per_sample, result.channels) == (24000, 2, 1)
+            for result in results
+        )
+        assert b"".join(result.audio.tobytes() for result in results) == samples
+
+    async def test_an_odd_byte_is_carried_into_the_next_chunk(self, monkeypatch, provider):
+        """A chunk boundary may fall inside a sample; the two halves still make one."""
+        client, _ = provider
+        samples = struct.pack("<3h", 100, 200, 300)
+        client.audio.speech.create.return_value = provider_response(samples[:3], samples[3:])
+        engine = build_engine(monkeypatch)
+
+        results = [
+            result async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)
+        ]
+
+        assert [len(result.audio) for result in results] == [1, 2]
+        assert b"".join(result.audio.tobytes() for result in results) == samples
+
+    async def test_a_trailing_odd_byte_is_never_half_a_sample(self, monkeypatch, provider):
+        """A stray byte at the end of a stream is dropped, not emitted as a sample."""
+        client, _ = provider
+        sample = struct.pack("<h", 42)
+        client.audio.speech.create.return_value = provider_response(sample + b"\x7f")
+        engine = build_engine(monkeypatch)
+
+        results = [
+            result async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)
+        ]
+
+        assert b"".join(result.audio.tobytes() for result in results) == sample
+
+    async def test_teardown_closes_the_client_once(self, monkeypatch, provider):
+        """Closing an engine releases the provider connection, and stays idempotent."""
+        client, _ = provider
+        engine = build_engine(monkeypatch)
+        await engine.warmup()
+
+        await engine.close()
+        await engine.close()
+
+        client.close.assert_awaited_once()
+
+    async def test_a_closed_engine_warms_again_on_next_use(self, monkeypatch, provider):
+        """Teardown leaves the engine cold rather than holding a closed client."""
+        client, constructor = provider
+        sample = struct.pack("<h", 7)
+        client.audio.speech.create.return_value = provider_response(sample)
+        engine = build_engine(monkeypatch)
+
+        await engine.warmup()
+        await engine.close()
+        results = [
+            result async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)
+        ]
+
+        assert constructor.call_count == 2
+        assert b"".join(result.audio.tobytes() for result in results) == sample
+
+    async def test_a_provider_request_failure_names_the_local_model(self, monkeypatch, provider):
+        """An upstream error is reported against the Model Info the client asked for."""
+        client, _ = provider
+        client.audio.speech.create.side_effect = RuntimeError("provider unavailable")
+        engine = build_engine(monkeypatch)
+
+        with pytest.raises(RuntimeError, match=MODEL_ID):
+            [
+                result
+                async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)
+            ]
+
+    async def test_a_provider_stream_failure_names_the_local_model(self, monkeypatch, provider):
+        """An error part-way through a stream is attributed to the local model too."""
+        client, _ = provider
+
+        async def failing_stream():
+            yield struct.pack("<h", 1)
+            raise RuntimeError("stream interrupted")
+
+        response = provider_response()
+        response.aiter_bytes.return_value = failing_stream()
+        client.audio.speech.create.return_value = response
+        engine = build_engine(monkeypatch)
+
+        with pytest.raises(RuntimeError, match=MODEL_ID):
+            [
+                result
+                async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)
+            ]

@@ -113,13 +113,16 @@ def make_config_file(tmp_path, models=None):
     return str(config_yml)
 
 
-def make_voice(*, voice_id, name, speaker=None, model="v5_6_ru", ref_audio=None, warmup=False):
+def make_voice(
+    *, voice_id, name, speaker=None, model="v5_6_ru", ref_audio=None, instruct=None, warmup=False
+):
     return Voice(
         id=voice_id,
         name=name,
         speaker=speaker or name,
         model_id=model,
         ref_audio=ref_audio,
+        instruct=instruct,
         warmup=warmup,
     )
 
@@ -133,6 +136,7 @@ def make_model_info(
     ssml_supported=False,
     warmup=False,
     backend_type=BackendType.TORCH,
+    proxy_config=None,
 ):
     return ModelInfo(
         id=id,
@@ -143,6 +147,7 @@ def make_model_info(
         ssml_supported=ssml_supported,
         warmup=warmup,
         backend_type=backend_type,
+        proxy_config=proxy_config,
     )
 
 

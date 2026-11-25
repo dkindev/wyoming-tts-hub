@@ -25,10 +25,12 @@ zeroconf: wyoming-tts-hub
 # A Model Info carries `enabled` (default true), `warmup` (default false) and
 # `backend_type` (default `torch`); a Voice carries `warmup` (default false). An
 # absent flag takes its default, so an entry that says nothing extra is enabled,
-# cold and executed on torch. A disabled Model Info contributes no Voice, no
-# advertised Language, no engine load and no download.
-# `enabled: false` is how a declared example such as a Qwen3 checkpoint stays
-# undownloaded until an operator opts in.
+# cold and executed on torch. A Proxy Model Info also carries `proxy_config`:
+# the service `base_url` and the mandatory `api_key_env` naming the process
+# environment variable that holds the key. A disabled Model Info contributes no
+# Voice, no advertised Language, no engine load and no download.
+# `enabled: false` is how a declared example such as a Qwen3 checkpoint or a
+# Proxy model stays inert until an operator opts in.
 models:
   silero_ru:
     engine_type: silero
@@ -74,6 +76,25 @@ models:
       - name: ryan
         speaker: Ryan
         instruct: "Speak calmly and clearly."
+
+  # A Proxy Model Info delegates synthesis to an OpenAI-compatible audio API.
+  # The key is read only from the process environment variable named below;
+  # .env and OPENAI_API_KEY are never consulted implicitly.
+  openai_tts_hd:
+    engine_type: proxy
+    backend_type: openai
+    languages: [en]
+    ssml_supported: false
+    upstream_id: tts-1-hd
+    enabled: false
+    proxy_config:
+      base_url: https://api.openai.com/v1
+      api_key_env: OPENAI_TTS_HUB_API_KEY
+    voices:
+      - name: alloy
+        speaker: alloy
+      - name: nova
+        speaker: nova
 
 # Maximum number of Voice Prompts to cache in memory per loaded model.
 # The least recently used Voice Prompt is evicted when limit reached, and the

@@ -20,11 +20,12 @@ from tests import helpers
 
 
 class TestEngineType:
-    def test_engine_type_has_silero_qwen3_openai_values(self):
-        """EngineType exposes SILERO, QWEN3, and OPENAI members with expected values."""
+    def test_engine_type_has_silero_qwen3_proxy_values(self):
+        """EngineType exposes exactly SILERO, QWEN3 and PROXY, with expected values."""
         assert EngineType.SILERO.value == "silero"
         assert EngineType.QWEN3.value == "qwen3"
-        assert EngineType.OPENAI.value == "openai"
+        assert EngineType.PROXY.value == "proxy"
+        assert not hasattr(EngineType, "OPENAI")
         assert not hasattr(EngineType, "QWEN")
 
 
@@ -511,7 +512,7 @@ class TestEngineTypeRepoUrls:
         [
             (EngineType.SILERO, "https://github.com/snakers4/silero-models"),
             (EngineType.QWEN3, "https://github.com/QwenLM/Qwen3-TTS"),
-            (EngineType.OPENAI, "https://openai.com"),
+            (EngineType.PROXY, "https://platform.openai.com/docs/guides/text-to-speech"),
         ],
     )
     def test_a_family_points_at_its_own_project(self, engine_type, expected_url):

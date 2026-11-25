@@ -134,8 +134,9 @@ Each key under `models:` (e.g. `silero_ru`) is the model's id, and names a **Mod
 
 | Field | Required | Default | Description |
 |-------|----------|---------|-------------|
-| `engine_type` | Yes | — | Which TTS Engine family builds it: `silero`, `qwen3`, `openai` |
+| `engine_type` | Yes | — | Which TTS Engine family builds it: `silero`, `qwen3`, `proxy` |
 | `backend_type` | No | `torch` | Which backend executes it: `torch` or `openai`. An absent value means `torch` |
+| `proxy_config` | No | — | For a Proxy Model Info, the service `base_url` and the mandatory `api_key_env` naming its key variable |
 | `languages` | Yes | — | Non-empty list of language codes it can speak, e.g. `[ru]`. A request carrying any other language is refused |
 | `enabled` | No | `true` | Whether this Model Info is served at all |
 | `warmup` | No | `false` | Whether an enabled Model Info is preloaded at startup rather than on first use |
@@ -155,25 +156,25 @@ fresh boot. Set `enabled: true` when you want to serve it.
 `max_models` of them; every other served model loads on the first request for it.
 Only an enabled Model Info can be warmed.
 
-An **Upstream Id** is the artifact name a Model Info fetches when it differs from
-the id clients use. It is `upstream_id` when that names an artifact, and otherwise
-falls back to the Model Info's local `id`; an absent, null, empty, or
+An **Upstream Id** is the name a Model Info uses outside this server when it
+differs from the id clients use. It is `upstream_id` when that names an artifact,
+and otherwise falls back to the Model Info's local `id`; an absent, null, empty, or
 whitespace-only `upstream_id` all mean the same fallback. The local `id` remains
 the identity clients, `enabled`, `warmup`, logs, and operator-facing errors use.
+For a Proxy Model Info it names the provider's logical model — `tts-1-hd`, for
+example — sent as the model of each synthesis request rather than fetched.
 
 #### TTS Engine families
 
 `engine_type` names the TTS Engine family that builds the model. `silero` and
 `qwen3` are implemented on the `torch` backend: [Silero](https://github.com/snakers4/silero-models)
-and [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS). A model's own entry also
-names its `backend_type`, and an absent value means `torch`, so the examples above
-need not declare one. The `openai` backend is declared for later proxy work, but
-no engine is registered for it yet; the `openai` family is declared but not
-implemented: a model written as `openai` is read and served like any other, and
-then fails when its engine would be built — at startup for a model declared
-`warmup: true`, otherwise on the first request for it — with an error naming the
-family and the backend. Any other family/backend pair with no registered engine
-is refused the same way, naming both.
+and [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS). The `proxy` family is
+implemented on the `openai` backend: a Proxy Model Info delegates synthesis to
+an OpenAI-compatible audio API rather than loading local weights. A model's own
+entry also names its `backend_type`, and an absent value means `torch`, so the
+examples above need not declare one; a Proxy Model Info must name the `openai`
+backend. Any family/backend pair with no registered engine — `proxy` on `torch`,
+for example — is refused with an error naming both.
 
 #### Silero
 
@@ -246,6 +247,47 @@ models:
         speaker: Ryan
         instruct: "Speak calmly and clearly."
 ```
+
+#### Proxy
+
+Proxy is enabled with `engine_type: proxy` and `backend_type: openai`. It loads no
+local weights: the Engine sends each Sentence to an OpenAI-compatible audio API,
+naming the Model Info's Upstream Id as the provider model, the Voice's Speaker as
+the provider voice, and a non-empty Voice instruction as the request's
+instructions. The provider voice names `alloy` and `nova` come from the
+[OpenAI TTS guide](https://platform.openai.com/docs/guides/text-to-speech).
+
+A Proxy Model Info declares `proxy_config`:
+
+```yaml
+models:
+  openai_tts_hd:
+    engine_type: proxy
+    backend_type: openai
+    languages: [en]
+    ssml_supported: false
+    upstream_id: tts-1-hd
+    enabled: false
+    proxy_config:
+      base_url: https://api.openai.com/v1
+      api_key_env: OPENAI_TTS_HUB_API_KEY
+    voices:
+      - name: alloy
+        speaker: alloy
+      - name: nova
+        speaker: nova
+```
+
+`base_url` is the service endpoint. `api_key_env` names the process environment
+variable holding the key: the named variable is read from the process environment
+only, `.env` is not consulted and there is no `OPENAI_API_KEY` fallback. An unset
+or empty variable fails engine construction, naming the model and the variable.
+Export a value for the variable you named before enabling the model; `enabled:
+false` keeps this example inert until then.
+
+Proxy declares `ssml_supported: false`, so an SSML request against it is refused.
+Synthesis returns the provider's 24,000 Hz, 16-bit, mono PCM, streamed to the
+client as it arrives.
 
 ### Voices
 

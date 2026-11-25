@@ -15,9 +15,23 @@ request to the **TTS Engine** that owns the requested **Model Info**.
 _Avoid_: TTS server, orchestrator
 
 **TTS Engine**:
-A backend that synthesizes speech from text for one provider family (e.g. Silero,
-Qwen3-TTS, an OpenAI-compatible API), producing raw PCM audio.
+A component that synthesizes speech from text for one provider family (e.g.
+Silero, Qwen3-TTS or Proxy), producing raw PCM audio by local inference or by
+delegating to a provider service.
 _Avoid_: Speech generator, voice synthesizer
+
+**Backend**:
+The runtime that executes a **TTS Engine** for one **Model Info**, declared per
+Model Info rather than chosen once for the whole server: local models run on
+torch, while a **Proxy** delegates through the OpenAI backend.
+_Avoid_: server backend, global backend
+
+**Proxy**:
+A **TTS Engine** family whose Model Infos delegate synthesis to a provider
+service over the network instead of loading local weights. It carries the
+provider model to ask for and the connection details for reaching that service,
+and relies on the **Backend** its Model Info declares to carry the request.
+_Avoid_: remote model, cloud model
 
 **Model Info**:
 A named, language-specific model belonging to exactly one **TTS Engine**,
@@ -26,9 +40,11 @@ without one, and whether it accepts SSML.
 _Avoid_: Neural network, PyTorch model
 
 **Upstream Id**:
-The name a **Model Info** uses to fetch its artifact from its **TTS Engine**'s
-upstream source. It may differ from the local id, and an absent Upstream Id means
-the local id is used; clients address the **Model Info** by that local id.
+The name a **Model Info** uses outside this server when it differs from the local
+id: the artifact it fetches from its **TTS Engine**'s source, or the provider
+model a **Proxy** delegates to. It may differ from the local id, and an absent
+Upstream Id means the local id is used; clients address the **Model Info** by
+that local id.
 _Avoid_: model id, remote id (when meaning the local identity)
 
 **Enabled Model Info**:

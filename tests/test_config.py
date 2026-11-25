@@ -277,10 +277,12 @@ models:
             "silero_en",
             "qwen3_base",
             "qwen3_custom_voice",
+            "openai_tts_hd",
         }
         assert config["models"]["silero_ru"]["warmup"] is True
         assert config["models"]["qwen3_base"]["enabled"] is False
         assert config["models"]["qwen3_custom_voice"]["enabled"] is False
+        assert config["models"]["openai_tts_hd"]["enabled"] is False
         assert "active_models" not in config
         assert "warmup_models" not in config
         assert "warmup_voices" not in config
@@ -350,11 +352,13 @@ class TestServerWideBackendIsGone:
         assert not hasattr(settings, "backend_type")
 
     def test_the_shipped_config_has_no_top_level_backend(self):
-        """config.yml declares backends, if at all, inside each model entry."""
+        """config.yml declares a backend only on the model that needs one."""
         config = yaml.safe_load((Path(__file__).resolve().parent.parent / "config.yml").read_text())
 
         assert "backend_type" not in config
-        assert all("backend_type" not in model for model in config["models"].values())
+        assert {
+            model_id for model_id, model in config["models"].items() if "backend_type" in model
+        } == {"openai_tts_hd"}
 
 
 class TestTorchSettings:

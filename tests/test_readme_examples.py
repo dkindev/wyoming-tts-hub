@@ -648,12 +648,14 @@ class TestModelsSectionSingleHome:
         assert "model's own entry" in section
         assert "an absent value means `torch`" in section
 
-    def test_an_openai_backend_is_declared_but_has_no_engine_yet(self):
-        """Backends may be named before an engine exists for them."""
+    def test_the_openai_backend_executes_the_proxy_family(self):
+        """A family and the backend that executes it are two separate declarations."""
         section = " ".join(engine_families_section().split())
 
+        assert "`proxy` family" in section
         assert "`openai` backend" in section
-        assert "no engine is registered" in section
+        assert "delegates synthesis" in section
+        assert "no engine is registered" not in section
 
     def test_the_documented_examples_still_run_on_torch(self, monkeypatch, tmp_path):
         """With no backend declared, the Silero and Qwen3 examples keep their behaviour."""
@@ -670,13 +672,14 @@ class TestModelsSectionSingleHome:
             for model in (*main_storage.get_model_infos(), *qwen_storage.get_model_infos())
         )
 
-    def test_openai_is_called_unimplemented_only_in_the_engine_family_subsection(self):
-        """The one place that says so is the subsection about engine families."""
+    def test_the_proxy_family_is_documented_as_implemented(self):
+        """A reader is not told one of the shipped families is still a stub."""
         readme = " ".join(README.read_text().split())
         section = " ".join(engine_families_section().split())
 
-        assert "`openai` family is declared but not implemented" in section
-        assert readme.count("declared but not implemented") == 1
+        assert "The `proxy` family is implemented on the `openai` backend" in section
+        assert readme.count("implemented on the `openai` backend") == 1
+        assert "declared but not implemented" not in readme
 
     def test_the_engine_family_subsection_is_the_only_home_for_the_backend(self):
         """The introduction no longer repeats which families the `torch` backend serves."""
@@ -1149,3 +1152,142 @@ class TestDocumentedConfigComments:
         for block in blocks:
             assert "Env only (not available via CLI)" not in block
             assert "set in YAML and generate no CLI flags" in block
+
+
+OPENAI_HD_MODEL = "openai_tts_hd"
+OPENAI_API_BASE_URL = "https://api.openai.com/v1"
+PROXY_KEY_VARIABLE = "OPENAI_TTS_HUB_API_KEY"
+PROXY_GUIDE_URL = "https://platform.openai.com/docs/guides/text-to-speech"
+
+
+def proxy_section() -> str:
+    """The Proxy subsection of the README, up to the next subsection heading."""
+    return README.read_text().split("#### Proxy", 1)[1].split("\n####", 1)[0]
+
+
+def proxy_example() -> str:
+    """The YAML sample a reader can copy from the Proxy subsection."""
+    return next(e for e in yaml_examples(proxy_section()) if "engine_type: proxy" in e)
+
+
+class TestProxyDocumentation:
+    """The README describes the family/backend split and the explicit key policy."""
+
+    def test_the_models_table_documents_the_proxy_config_field(self):
+        """A reader can find the block a Proxy Model Info needs."""
+        assert "proxy_config" in documented_fields("Models")
+
+    def test_the_example_declares_the_disabled_provider_model_and_voices(self):
+        """The sample says what to write, including its staged, disabled state."""
+        written = yaml.safe_load(proxy_example())["models"][OPENAI_HD_MODEL]
+
+        assert written["engine_type"] == "proxy"
+        assert written["backend_type"] == "openai"
+        assert written["enabled"] is False
+        assert written["ssml_supported"] is False
+        assert written["upstream_id"] == "tts-1-hd"
+        assert written["proxy_config"] == {
+            "base_url": OPENAI_API_BASE_URL,
+            "api_key_env": PROXY_KEY_VARIABLE,
+        }
+        assert [voice["speaker"] for voice in written["voices"]] == ["alloy", "nova"]
+
+    def test_the_example_is_read_as_the_server_writes_it(self, monkeypatch, tmp_path):
+        """Copying the sample produces a Model Info and Voices mapped to the provider."""
+        storage = load_example(monkeypatch, tmp_path, proxy_example(), 0, enable_models=True)
+
+        model_info = storage.get_model_info(OPENAI_HD_MODEL)
+        assert model_info is not None
+        assert model_info.engine_type is EngineType.PROXY
+        assert model_info.backend_type is BackendType.OPENAI
+        assert model_info.upstream_id == "tts-1-hd"
+        assert (model_info.proxy_config.base_url, model_info.proxy_config.api_key_env) == (
+            OPENAI_API_BASE_URL,
+            PROXY_KEY_VARIABLE,
+        )
+        assert storage.get_voice(f"{OPENAI_HD_MODEL}-alloy").speaker == "alloy"
+        assert storage.get_voice(f"{OPENAI_HD_MODEL}-nova").speaker == "nova"
+
+    def test_the_section_states_the_process_environment_only_key_policy(self):
+        """The named variable is the only source of the key, with no silent fallbacks."""
+        section = " ".join(proxy_section().split())
+
+        assert "process environment" in section
+        assert "`.env` is not consulted" in section
+        assert "no `OPENAI_API_KEY` fallback" in section
+        assert "fails engine construction" in section
+        assert "naming the model and the variable" in section
+
+    def test_the_section_attributes_proxy_voices_to_the_openai_guide(self):
+        """A reader is told where the provider voice names come from."""
+        section = " ".join(proxy_section().split())
+
+        assert f"[OpenAI TTS guide]({PROXY_GUIDE_URL})" in section
+        assert "voice names" in section
+
+    def test_the_section_states_the_audio_format_and_ssml_limit(self):
+        """What the client receives and what the family refuses are written down."""
+        section = " ".join(proxy_section().split())
+
+        assert "`ssml_supported: false`" in section
+        assert "24,000 Hz" in section
+        assert "16-bit" in section
+        assert "mono" in section
+
+
+class TestShippedProxyExample:
+    """The shipped config carries the same staged sample the README shows."""
+
+    def test_the_shipped_proxy_model_is_disabled_and_configured(self):
+        """A fresh boot neither serves nor needs credentials for the example."""
+        config = shipped_models()
+        written = config[OPENAI_HD_MODEL]
+
+        assert written["enabled"] is False
+        assert written["engine_type"] == "proxy"
+        assert written["backend_type"] == "openai"
+        assert written["ssml_supported"] is False
+        assert written["upstream_id"] == "tts-1-hd"
+        assert written["proxy_config"] == {
+            "base_url": OPENAI_API_BASE_URL,
+            "api_key_env": PROXY_KEY_VARIABLE,
+        }
+        assert [voice["speaker"] for voice in written["voices"]] == ["alloy", "nova"]
+        assert shipped_storage().get_model_info(OPENAI_HD_MODEL) is None
+
+
+class TestProxyGlossary:
+    """The domain vocabulary names the backend and the delegating family."""
+
+    def test_the_backend_entry_defines_the_runtime_a_model_uses(self):
+        entry = flat_glossary_entry("Backend")
+
+        assert "runtime" in entry
+        assert "**TTS Engine**" in entry
+        assert "**Model Info**" in entry
+
+    def test_the_proxy_entry_defines_delegation_to_a_provider(self):
+        entry = flat_glossary_entry("Proxy")
+
+        assert "delegate synthesis" in entry
+        assert "provider" in entry
+        assert "**Backend**" in entry
+
+    def test_upstream_id_covers_a_provider_model_as_well_as_an_artifact(self):
+        entry = flat_glossary_entry("Upstream Id")
+
+        assert "provider model" in entry
+        assert "artifact" in entry
+
+
+class TestProxyAdr:
+    """The decision record explains why a model owns its backend and family."""
+
+    def test_adr_0002_records_the_per_model_backend_and_proxy_split(self):
+        adr = (REPO_ROOT / "docs/adr/0002-per-model-backend.md").read_text()
+
+        assert adr.startswith("# Per-model backend")
+        assert "Proxy" in adr
+        assert "`proxy`" in adr
+        assert "`openai`" in adr
+        assert "api_key_env" in adr

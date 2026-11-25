@@ -128,16 +128,15 @@ class TestEngineResolution:
         assert EngineType.SILERO.value in message
         assert BackendType.OPENAI.value in message
 
-    def test_declared_but_unimplemented_family_is_rejected(self, tmp_path, monkeypatch):
-        """A family declared in the domain vocabulary with no engine behind it is rejected by name."""
+    def test_a_proxy_family_on_the_torch_backend_is_rejected(self, tmp_path, monkeypatch):
+        """A Proxy family has no torch engine, so the pair is rejected by name."""
         settings = make_settings(tmp_path, monkeypatch)
         factory = TtsEngineFactory(settings=settings)
-        engine_type = EngineType.OPENAI
 
         with pytest.raises(ValueError) as exc_info:
-            factory.create(make_model_info(id="whatever", engine_type=engine_type))
+            factory.create(make_model_info(id="whatever", engine_type=EngineType.PROXY))
 
-        assert engine_type.value in str(exc_info.value)
+        assert EngineType.PROXY.value in str(exc_info.value)
         assert BackendType.TORCH.value in str(exc_info.value)
 
     def test_missing_model_info_is_a_type_error(self, tmp_path, monkeypatch):

@@ -1,0 +1,96 @@
+from collections.abc import AsyncIterator
+
+import numpy as np
+from openai import AsyncOpenAI
+
+from src.tts.engine import TtsEngine
+from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice
+
+SAMPLE_RATE = 24000
+"""The provider's speech endpoint returns 24 kHz PCM, whatever the local models use."""
+
+RESPONSE_FORMAT = "pcm"
+"""Ask for raw PCM rather than a container, so audio can be framed as it arrives."""
+
+
+class OpenAiTtsEngine(TtsEngine):
+    """A TTS Engine that delegates each Sentence to an OpenAI-compatible audio API."""
+
+    def __init__(self, model_info: ModelInfo, base_url: str, api_key: str):
+        super().__init__(model_info)
+        self._base_url = base_url
+        self._api_key = api_key
+        self._client: AsyncOpenAI | None = None
+
+    async def _warmup(self, voices: list[Voice] | None = None) -> bool:
+        # Building an SDK client is local work: it validates the URL and stores the key,
+        # and makes no request, so a cold model is ready before the first Sentence.
+        self._client = AsyncOpenAI(base_url=self._base_url, api_key=self._api_key)
+        return True
+
+    async def close(self) -> None:
+        # The SDK client owns an async connection, so teardown cannot go through the
+        # base class's synchronous resource hook. The lock still serialises it.
+        async with self._lock:
+            client, self._client = self._client, None
+            self._loaded = False
+            if client is not None:
+                await client.close()
+
+    @staticmethod
+    def _upstream_id(model_info: ModelInfo) -> str:
+        """The provider model name, falling back to the local id when none is named."""
+        return (model_info.upstream_id or "").strip() or model_info.id
+
+    async def _synthesize_pcm(
+        self,
+        text: str,
+        voice: Voice,
+        text_format: TextFormat,
+        language: str | None = None,
+    ) -> AsyncIterator[TtsResult]:
+        """Synthesize one Sentence and stream its PCM to the Hub.
+
+        A Proxy Model Info declares no SSML support, so a request that reaches this
+        Engine is plain text; `text_format` and `language` are not part of the provider's
+        speech request.
+        """
+        client = self._client
+        assert client is not None
+
+        request: dict[str, str] = {
+            "model": self._upstream_id(self._model_info),
+            "voice": voice.speaker,
+            "input": text,
+            "response_format": RESPONSE_FORMAT,
+        }
+        instruction = (voice.instruct or "").strip()
+        if instruction:
+            request["instructions"] = instruction
+
+        try:
+            response = await client.audio.speech.create(**request)
+        except Exception as e:
+            raise RuntimeError(
+                f"Failed to synthesize with provider model '{self._model_info.id}'"
+            ) from e
+
+        carry = b""
+        try:
+            async for chunk in response.aiter_bytes():
+                data = carry + bytes(chunk)
+                if len(data) % 2:
+                    carry = data[-1:]
+                    data = data[:-1]
+                else:
+                    carry = b""
+
+                if data:
+                    yield TtsResult(
+                        audio=np.frombuffer(data, dtype="<i2").copy(),
+                        sample_rate=SAMPLE_RATE,
+                        bytes_per_sample=2,
+                        channels=1,
+                    )
+        except Exception as e:
+            raise RuntimeError(f"Failed to stream audio for model '{self._model_info.id}'") from e
