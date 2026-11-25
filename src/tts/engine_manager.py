@@ -9,7 +9,7 @@ from src.tts.data_storage import DataStorage
 from src.tts.engine import TorchTtsEngine, TtsEngine
 from src.tts.engine_cache import ExponentialDecayCache
 from src.tts.engine_factory import TtsEngineFactory
-from src.tts.models import BackendType, ModelInfo, TextFormat, TtsResult, Voice
+from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice
 
 # Torch device namespaces whose accelerator cache is released after teardown.
 CACHE_CLEARABLE_DEVICES = frozenset({"cuda", "mps", "xpu"})
@@ -142,7 +142,6 @@ class ImmutableSharedTtsEngine(TtsEngine):
 class TtsEngineManager:
     def __init__(
         self,
-        backendType: BackendType,
         cache_half_life_seconds: float,
         cache_capacity: int,
         inference_timeout: float,
@@ -152,7 +151,6 @@ class TtsEngineManager:
         max_voice_prompts: int = 8,
     ):
         self._closed = False
-        self._backendType = backendType
         self._cache_capacity = cache_capacity
         self._inference_timeout = inference_timeout
         self._max_concurrent_sentences_per_model = max_concurrent_sentences_per_model
@@ -283,7 +281,7 @@ class TtsEngineManager:
     async def _warmup_engine(
         self, model_info: ModelInfo, warmup_voices: list[Voice] | None = None
     ) -> CachedTtsEngine:
-        engine = self._engine_factory.create(model_info, self._backendType)
+        engine = self._engine_factory.create(model_info)
         # Prompt-cache capacity caps each model's Voices: a model's own flagged voices
         # must not be displaced by another model's filling the slice.
         flagged_voices = [voice for voice in warmup_voices or [] if voice.model_id == model_info.id]
@@ -386,10 +384,11 @@ class TtsEngineManager:
 
             gc.collect()
 
-            if self._backendType is BackendType.TORCH:
+            clearable = devices_needing_cache_clear & CACHE_CLEARABLE_DEVICES
+            if clearable:
                 import torch
 
-                for device_type in devices_needing_cache_clear & CACHE_CLEARABLE_DEVICES:
+                for device_type in clearable:
                     getattr(torch, device_type).empty_cache()
 
         await asyncio.to_thread(_force_garbage_collect)

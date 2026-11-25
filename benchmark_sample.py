@@ -46,7 +46,7 @@ from src.tts.middleware import (
     SplitSentencesMiddleware,
     SynthesisContext,
 )
-from src.tts.models import BackendType, ModelInfo, TextFormat, TtsResult, Voice
+from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice
 from src.tts.preprocessing import TextNormalizerFactory, TextSentencizerFactory
 
 # Long enough to be split into several Sentences: a single Sentence measures one
@@ -215,8 +215,8 @@ class InstrumentedTtsEngineFactory(TtsEngineFactory):
         super().__init__(settings=settings)
         self.engines: dict[str, CountingTtsEngine] = {}
 
-    def create(self, model_info: ModelInfo, backendType: BackendType) -> TtsEngine:
-        engine = CountingTtsEngine(super().create(model_info, backendType))
+    def create(self, model_info: ModelInfo) -> TtsEngine:
+        engine = CountingTtsEngine(super().create(model_info))
         self.engines[model_info.id] = engine
 
         return engine
@@ -301,7 +301,6 @@ class BenchmarkStack:
             models_to_predefined_data(settings.models, settings.prompts)
         )
         self.engine_manager = TtsEngineManager(
-            backendType=settings.backend_type,
             cache_half_life_seconds=settings.cache_half_life,
             cache_capacity=settings.max_models,
             inference_timeout=settings.inference_timeout,

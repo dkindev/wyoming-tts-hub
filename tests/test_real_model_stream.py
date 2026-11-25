@@ -47,7 +47,7 @@ from src.tts.middleware import (
     ResolveLanguageMiddleware,
     SplitSentencesMiddleware,
 )
-from src.tts.models import BackendType, ModelInfo, TextFormat, TtsResult, Voice
+from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice
 from src.tts.preprocessing import TextNormalizerFactory, TextSentencizerFactory
 from tests.helpers import (
     AudioFormat,
@@ -118,8 +118,8 @@ class RecordingTtsEngineFactory(TtsEngineFactory):
         super().__init__(settings)
         self.recordings: list[AudioRecordingTtsEngine] = []
 
-    def create(self, model_info: ModelInfo, backendType: BackendType) -> TtsEngine:
-        engine = AudioRecordingTtsEngine(super().create(model_info, backendType))
+    def create(self, model_info: ModelInfo) -> TtsEngine:
+        engine = AudioRecordingTtsEngine(super().create(model_info))
         self.recordings.append(engine)
         return engine
 
@@ -236,7 +236,6 @@ async def synthesize_and_read(settings: Settings) -> StreamedRequest:
     storage = InMemoryDataStorage(models_to_predefined_data(settings.models, settings.prompts))
     factory = RecordingTtsEngineFactory(settings=settings)
     engine_manager = TtsEngineManager(
-        backendType=settings.backend_type,
         cache_half_life_seconds=settings.cache_half_life,
         cache_capacity=settings.max_models,
         inference_timeout=settings.inference_timeout,

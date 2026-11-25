@@ -2,7 +2,7 @@ from collections.abc import Callable
 
 from src.config import Settings
 from src.tts.engine import TtsEngine
-from src.tts.models import BackendType, ModelInfo
+from src.tts.models import ModelInfo
 from src.tts.qwen3_engine import Qwen3TtsEngine
 from src.tts.silero_engine import SileroTtsEngine
 
@@ -27,15 +27,18 @@ class TtsEngineFactory:
             ),
         }
 
-    def create(self, model_info: ModelInfo, backendType: BackendType) -> TtsEngine:
+    def create(self, model_info: ModelInfo) -> TtsEngine:
+        """Build the engine a Model Info declares through its family and backend."""
         if model_info is None:
             raise TypeError("model cannot be None")
 
-        builder = self._builders.get(f"{model_info.engine_type.value}__{backendType.value}")
+        backend_type = model_info.backend_type
+        builder = self._builders.get(f"{model_info.engine_type.value}__{backend_type.value}")
 
         if builder is None:
             raise ValueError(
-                f"No TTS engine registered for family '{model_info.engine_type.value}' with backend '{backendType.value}'"
+                f"No TTS engine registered for family '{model_info.engine_type.value}' "
+                f"with backend '{backend_type.value}'"
             )
 
         return builder(model_info)

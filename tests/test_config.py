@@ -185,6 +185,41 @@ models:
         assert ru.voices[0].warmup is True
         assert settings.models["qwen3_base"].enabled is False
 
+    def test_an_absent_backend_type_means_torch(self, monkeypatch, tmp_path):
+        """An entry with no `backend_type` still runs on torch, as shipped models do."""
+        cfg = write_config(
+            tmp_path,
+            "models:\n  plain:\n    engine_type: silero\n    languages: [ru]\n",
+        )
+        monkeypatch.setattr("sys.argv", ["prog", "--config", cfg])
+
+        model = Settings().models["plain"]
+
+        assert model.backend_type is BackendType.TORCH
+
+    def test_an_empty_backend_type_means_torch(self, monkeypatch, tmp_path):
+        """Writing `backend_type:` with no value is the same as leaving it out."""
+        cfg = write_config(
+            tmp_path,
+            "models:\n  plain:\n    engine_type: silero\n    languages: [ru]\n    backend_type:\n",
+        )
+        monkeypatch.setattr("sys.argv", ["prog", "--config", cfg])
+
+        assert Settings().models["plain"].backend_type is BackendType.TORCH
+
+    def test_a_declared_backend_type_is_read(self, monkeypatch, tmp_path):
+        """A model declares the backend that will execute it in its own entry."""
+        cfg = write_config(
+            tmp_path,
+            "models:\n  plain:\n    engine_type: silero\n    languages: [ru]\n"
+            "    backend_type: openai\n",
+        )
+        monkeypatch.setattr("sys.argv", ["prog", "--config", cfg])
+
+        model = Settings().models["plain"]
+
+        assert model.backend_type is BackendType.OPENAI
+
     def test_flags_have_their_documented_defaults(self, monkeypatch, tmp_path):
         """An omitted enabled or warmup is true or false respectively, for Models and Voices."""
         cfg = write_config(
@@ -290,32 +325,36 @@ class TestMaxVoicePrompts:
         assert settings.max_voice_prompts == 10
 
 
-class TestBackendType:
-    def test_default_is_torch(self):
-        """backend_type defaults to BackendType.TORCH."""
-        settings = Settings()
-        assert settings.backend_type == BackendType.TORCH
+class TestServerWideBackendIsGone:
+    """A backend is chosen per Model Info, so Settings has no backend of its own."""
 
-    def test_env_var_populates(self, monkeypatch):
-        """TTS_BACKEND_TYPE=torch sets backend_type to TORCH."""
-        monkeypatch.setenv("TTS_BACKEND_TYPE", "torch")
-        settings = Settings()
-        assert settings.backend_type == BackendType.TORCH
+    def test_settings_does_not_expose_a_backend_type(self):
+        """Neither the field nor an attribute survives on Settings."""
+        assert "backend_type" not in Settings.model_fields
+        assert not hasattr(Settings(), "backend_type")
 
-    def test_yaml_populates(self, monkeypatch, tmp_path):
-        """backend_type: torch in YAML populates the setting."""
-        cfg = write_config(tmp_path, "backend_type: torch\n", name="config.yml")
-        monkeypatch.setattr("sys.argv", ["prog", "--config", cfg])
+    def test_the_cli_flag_names_nothing(self, monkeypatch):
+        """A retired --backend_type flag cannot configure the server."""
+        monkeypatch.setattr("sys.argv", ["prog", "--backend_type", "openai"])
 
         settings = Settings()
-        assert settings.backend_type == BackendType.TORCH
 
-    def test_cli_flag_populates(self, monkeypatch):
-        """--backend_type torch CLI flag populates the setting."""
-        monkeypatch.setattr("sys.argv", ["prog", "--backend_type", "torch"])
+        assert not hasattr(settings, "backend_type")
+
+    def test_the_environment_variable_names_nothing(self, monkeypatch):
+        """TTS_BACKEND_TYPE is ignored rather than selecting a backend."""
+        monkeypatch.setenv("TTS_BACKEND_TYPE", "openai")
 
         settings = Settings()
-        assert settings.backend_type == BackendType.TORCH
+
+        assert not hasattr(settings, "backend_type")
+
+    def test_the_shipped_config_has_no_top_level_backend(self):
+        """config.yml declares backends, if at all, inside each model entry."""
+        config = yaml.safe_load((Path(__file__).resolve().parent.parent / "config.yml").read_text())
+
+        assert "backend_type" not in config
+        assert all("backend_type" not in model for model in config["models"].values())
 
 
 class TestTorchSettings:

@@ -116,6 +116,30 @@ models:
             "three": "three",
         }
 
+    def test_the_declared_backend_reaches_the_model_info(self, tmp_path, monkeypatch):
+        """The backend a model declares travels with it into the domain data."""
+        storage = storage_from_settings(
+            settings_from_config(
+                tmp_path,
+                """
+models:
+  plain:
+    engine_type: silero
+    languages: [ru]
+    backend_type: openai
+""",
+                monkeypatch,
+            )
+        )
+
+        assert storage.get_model_info("plain").backend_type is BackendType.OPENAI
+
+    def test_a_model_with_no_declared_backend_carries_torch(self, tmp_path, monkeypatch):
+        """The domain Model Info defaults to torch without needing a config entry."""
+        storage = storage_from_settings(settings_from_config(tmp_path, MINIMAL_MODEL, monkeypatch))
+
+        assert storage.get_model_info("plain").backend_type is BackendType.TORCH
+
     def test_a_voice_is_addressed_by_model_id_and_voice_name(self, tmp_path, monkeypatch):
         """The advertised id keeps the form clients already use."""
         storage = storage_from_settings(settings_from_config(tmp_path, MINIMAL_MODEL, monkeypatch))
@@ -379,7 +403,6 @@ models:
         lazy_engine = FakeTtsEngine(storage.get_model_info("lazy"))
         factory = FakeEngineFactory(engines={"eager": eager_engine, "lazy": lazy_engine})
         manager = TtsEngineManager(
-            backendType=BackendType.TORCH,
             cache_half_life_seconds=60,
             cache_capacity=2,
             inference_timeout=5,
@@ -417,6 +440,16 @@ models:
     languages: [ru]
 """,
                 ["broken", "engine_type", "unknown"],
+            ),
+            (
+                """
+models:
+  broken:
+    engine_type: silero
+    languages: [ru]
+    backend_type: bogus
+""",
+                ["broken", "backend_type", "bogus"],
             ),
             (
                 """

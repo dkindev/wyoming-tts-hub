@@ -19,6 +19,7 @@ class NormalizationType(Enum):
 @unique
 class BackendType(Enum):
     TORCH = "torch"
+    OPENAI = "openai"
 
 
 @unique
@@ -78,6 +79,7 @@ class ModelInfo:
     hash_prefix: str | None = None
     revision: str | None = None
     upstream_id: str | None = None
+    backend_type: BackendType = BackendType.TORCH
 
 
 @dataclass(frozen=True, slots=True)

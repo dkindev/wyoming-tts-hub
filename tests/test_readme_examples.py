@@ -6,7 +6,7 @@ import yaml
 
 from src.config import ModelConfig, Settings, VoiceConfig
 from src.tts.data_storage import InMemoryDataStorage
-from src.tts.models import EngineType, ModelInfo, NormalizationType, TextFormat, Voice
+from src.tts.models import BackendType, EngineType, ModelInfo, NormalizationType, TextFormat, Voice
 from tests.helpers import storage_for_models
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -635,6 +635,40 @@ class TestModelsSectionSingleHome:
         documented = documented_fields("Models")
 
         assert documented == set(ModelConfig.model_fields)
+
+    def test_the_models_table_documents_the_backend_field(self):
+        """A model's backend is a field an operator can write, so the table names it."""
+        assert "backend_type" in documented_fields("Models")
+
+    def test_the_engine_family_section_says_a_backend_is_declared_per_model(self):
+        """A reader learns where the backend is written and what an omitted one means."""
+        section = " ".join(engine_families_section().split())
+
+        assert "`backend_type`" in section
+        assert "model's own entry" in section
+        assert "an absent value means `torch`" in section
+
+    def test_an_openai_backend_is_declared_but_has_no_engine_yet(self):
+        """Backends may be named before an engine exists for them."""
+        section = " ".join(engine_families_section().split())
+
+        assert "`openai` backend" in section
+        assert "no engine is registered" in section
+
+    def test_the_documented_examples_still_run_on_torch(self, monkeypatch, tmp_path):
+        """With no backend declared, the Silero and Qwen3 examples keep their behaviour."""
+        for model_id, model_data in yaml.safe_load(main_models_example())["models"].items():
+            assert "backend_type" not in model_data, f"{model_id} declares a backend"
+        for model_id, model_data in yaml.safe_load(qwen_models_example())["models"].items():
+            assert "backend_type" not in model_data, f"{model_id} declares a backend"
+
+        main_storage = load_example(monkeypatch, tmp_path, main_models_example(), 0)
+        qwen_storage = load_example(monkeypatch, tmp_path, qwen_models_example(), 1)
+
+        assert all(
+            model.backend_type is BackendType.TORCH
+            for model in (*main_storage.get_model_infos(), *qwen_storage.get_model_infos())
+        )
 
     def test_openai_is_called_unimplemented_only_in_the_engine_family_subsection(self):
         """The one place that says so is the subsection about engine families."""

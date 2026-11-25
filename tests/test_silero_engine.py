@@ -8,7 +8,7 @@ import torch
 
 from src.config import Settings
 from src.tts.engine_factory import TtsEngineFactory
-from src.tts.models import BackendType, EngineType, ModelInfo, TextFormat
+from src.tts.models import EngineType, ModelInfo, TextFormat
 from src.tts.silero_engine import SileroTtsEngine
 from tests.helpers import make_captured_silero_model, make_voice
 
@@ -519,7 +519,7 @@ class TestDefaultModelsDirectory:
         """
         settings = Settings()
         engine = TtsEngineFactory(settings=settings).create(
-            ModelInfo(id="v5_6_ru", engine_type=EngineType.SILERO), BackendType.TORCH
+            ModelInfo(id="v5_6_ru", engine_type=EngineType.SILERO)
         )
 
         assert engine._models_dir == settings.models_dir == "models"

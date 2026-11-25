@@ -22,10 +22,11 @@ zeroconf: wyoming-tts-hub
 # in `config.yml`. It is the single place that describes what the server serves —
 # no separate allowlist or warm-up id lists.
 #
-# A Model Info carries `enabled` (default true) and `warmup` (default false); a
-# Voice carries `warmup` (default false). An absent flag takes its default, so an
-# entry that says nothing extra is enabled and cold. A disabled Model Info
-# contributes no Voice, no advertised Language, no engine load and no download.
+# A Model Info carries `enabled` (default true), `warmup` (default false) and
+# `backend_type` (default `torch`); a Voice carries `warmup` (default false). An
+# absent flag takes its default, so an entry that says nothing extra is enabled,
+# cold and executed on torch. A disabled Model Info contributes no Voice, no
+# advertised Language, no engine load and no download.
 # `enabled: false` is how a declared example such as a Qwen3 checkpoint stays
 # undownloaded until an operator opts in.
 models:
@@ -86,11 +87,6 @@ max_voice_prompts: 8
 # CLI: --streaming / --no-streaming
 # Env: TTS_STREAMING
 streaming: true
-
-# TTS backend engine type.
-# CLI: --backend_type
-# Env: TTS_BACKEND_TYPE
-backend_type: torch
 
 # Timeout for inference of one sentence in seconds.
 # CLI: --inference_timeout

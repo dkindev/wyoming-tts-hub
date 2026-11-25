@@ -46,11 +46,19 @@ def make_settings(
     return Settings(_env_file=None)
 
 
-def build_engine(tmp_path, monkeypatch, *, model=MODEL_ID, engine_type=EngineType.SILERO, **config):
+def build_engine(
+    tmp_path,
+    monkeypatch,
+    *,
+    model=MODEL_ID,
+    engine_type=EngineType.SILERO,
+    backend_type=BackendType.TORCH,
+    **config,
+):
     """Return the TTS Engine the factory builds for `model` under the given settings."""
     settings = make_settings(tmp_path, monkeypatch, **config)
     return TtsEngineFactory(settings=settings).create(
-        make_model_info(id=model, engine_type=engine_type), BackendType.TORCH
+        make_model_info(id=model, engine_type=engine_type, backend_type=backend_type)
     )
 
 
@@ -106,6 +114,20 @@ class TestEngineResolution:
 
         assert engine._voice_prompt_cache.capacity == 8
 
+    def test_a_family_with_no_engine_for_the_models_backend_is_rejected_by_name(
+        self, tmp_path, monkeypatch
+    ):
+        """A family/backend pair with no registered engine names both in the error."""
+        settings = make_settings(tmp_path, monkeypatch)
+        factory = TtsEngineFactory(settings=settings)
+
+        with pytest.raises(ValueError) as exc_info:
+            factory.create(make_model_info(id="whatever", backend_type=BackendType.OPENAI))
+
+        message = str(exc_info.value)
+        assert EngineType.SILERO.value in message
+        assert BackendType.OPENAI.value in message
+
     def test_declared_but_unimplemented_family_is_rejected(self, tmp_path, monkeypatch):
         """A family declared in the domain vocabulary with no engine behind it is rejected by name."""
         settings = make_settings(tmp_path, monkeypatch)
@@ -113,9 +135,7 @@ class TestEngineResolution:
         engine_type = EngineType.OPENAI
 
         with pytest.raises(ValueError) as exc_info:
-            factory.create(
-                make_model_info(id="whatever", engine_type=engine_type), BackendType.TORCH
-            )
+            factory.create(make_model_info(id="whatever", engine_type=engine_type))
 
         assert engine_type.value in str(exc_info.value)
         assert BackendType.TORCH.value in str(exc_info.value)
@@ -126,7 +146,7 @@ class TestEngineResolution:
         factory = TtsEngineFactory(settings=settings)
 
         with pytest.raises(TypeError):
-            factory.create(None, BackendType.TORCH)
+            factory.create(None)
 
 
 @pytest.mark.asyncio

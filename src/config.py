@@ -98,6 +98,9 @@ class ModelConfig(BaseModel):
     """A Model Info and its Voices, keyed by model id in config.yml."""
 
     engine_type: EngineType
+    backend_type: BackendType = BackendType.TORCH
+    """The backend that executes this Model Info. An absent value means torch."""
+
     languages: list[str]
     ssml_supported: bool = False
     language_auto_detected: bool = False
@@ -125,6 +128,21 @@ class ModelConfig(BaseModel):
         except (ValueError, TypeError):
             raise ValueError(
                 f"unknown 'engine_type' {value!r} (expected one of: {families})"
+            ) from None
+
+    @field_validator("backend_type", mode="before")
+    @classmethod
+    def parse_backend_type(cls, value: object) -> object:
+        backends = ", ".join(backend.value for backend in BackendType)
+        if isinstance(value, BackendType):
+            return value
+        if value is None:
+            return BackendType.TORCH
+        try:
+            return BackendType(value)
+        except (ValueError, TypeError):
+            raise ValueError(
+                f"unknown 'backend_type' {value!r} (expected one of: {backends})"
             ) from None
 
     @field_validator("languages")
@@ -301,12 +319,6 @@ class Settings(BaseSettings):
         description="Enable audio streaming.",
     )
     """Enable audio streaming."""
-
-    backend_type: BackendType = Field(
-        default=BackendType.TORCH,
-        description="TTS backend engine type.",
-    )
-    """TTS backend engine type."""
 
     inference_timeout: float = Field(
         default=5,
@@ -626,6 +638,7 @@ def models_to_predefined_data(
         ModelInfo(
             id=model_id,
             engine_type=model.engine_type,
+            backend_type=model.backend_type,
             languages=tuple(model.languages),
             upstream_id=(model.upstream_id or "").strip() or model_id,
             ssml_supported=model.ssml_supported,

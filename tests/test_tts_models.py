@@ -5,6 +5,7 @@ import pytest
 
 from src.tts.models import (
     ENGINE_REPO_URLS,
+    BackendType,
     EngineType,
     ModelInfo,
     NormalizationType,
@@ -27,6 +28,13 @@ class TestEngineType:
         assert not hasattr(EngineType, "QWEN")
 
 
+class TestBackendType:
+    def test_backend_type_exposes_torch_and_openai(self):
+        """A Model Info can declare either the local torch runtime or an OpenAI driver."""
+        assert BackendType.TORCH.value == "torch"
+        assert BackendType.OPENAI.value == "openai"
+
+
 class TestModelInfo:
     def test_model_info_requires_engine_type(self):
         """ModelInfo.engine_type is required — constructing without it raises TypeError."""
@@ -43,6 +51,20 @@ class TestModelInfo:
         for engine_type in EngineType:
             model_info = ModelInfo(id="test_model", engine_type=engine_type)
             assert model_info.engine_type is engine_type
+
+    def test_model_info_backend_type_defaults_to_torch(self):
+        """A Model Info that declares no backend runs on torch, as shipped models do."""
+        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO)
+        assert model_info.backend_type is BackendType.TORCH
+
+    def test_model_info_backend_type_can_be_openai(self):
+        """A Model Info carries the backend declared for it, independently of its family."""
+        model_info = ModelInfo(
+            id="test_model",
+            engine_type=EngineType.SILERO,
+            backend_type=BackendType.OPENAI,
+        )
+        assert model_info.backend_type is BackendType.OPENAI
 
     def test_model_info_ssml_supported_defaults_to_false(self):
         """ModelInfo.ssml_supported defaults to False."""
@@ -181,6 +203,7 @@ class TestOldModelNamesAreGone:
             language_auto_detected=True,
             ssml_supported=True,
             warmup=True,
+            backend_type=BackendType.OPENAI,
         )
 
         assert model_info == ModelInfo(
@@ -191,6 +214,7 @@ class TestOldModelNamesAreGone:
             language_auto_detected=True,
             ssml_supported=True,
             warmup=True,
+            backend_type=BackendType.OPENAI,
         )
 
 

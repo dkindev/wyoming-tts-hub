@@ -64,6 +64,28 @@ class TestSetupBackend:
         set_interop.assert_called_once_with(2)
         flush_denormal.assert_not_called()
 
+    def test_torch_is_configured_even_when_a_model_declares_openai(self, monkeypatch):
+        """Torch setup is unconditional; a model's own backend does not change it."""
+        monkeypatch.setenv("TTS_TORCH__NUM_THREADS", "3")
+        settings = Settings(
+            models={
+                "delegated": {
+                    "engine_type": "silero",
+                    "backend_type": "openai",
+                    "languages": ["ru"],
+                }
+            }
+        )
+
+        with (
+            unittest.mock.patch("torch.set_num_threads") as set_num_threads,
+            unittest.mock.patch("torch.set_num_interop_threads"),
+            unittest.mock.patch("torch.set_flush_denormal"),
+        ):
+            setup_backend(settings)
+
+        set_num_threads.assert_called_once_with(3)
+
     def test_torch_backend_applies_flush_denormal_when_enabled(self, monkeypatch):
         """flush_denormal is only pushed when the setting asks for it."""
         monkeypatch.setenv("TTS_TORCH__FLUSH_DENORMAL", "true")
@@ -469,6 +491,45 @@ class TestStartupPromptTranslation:
         assert seen_by_consumer[0].get_prompt("ru_text") == Prompt(
             id="ru_text", text="Normalize digits", model="qwen3.5:4b"
         )
+
+
+class TestEngineManagerWiring:
+    """Startup hands no server-wide backend to the Engine Manager."""
+
+    @pytest.mark.asyncio
+    async def test_main_does_not_pass_a_backend_to_the_manager(self, monkeypatch):
+        """Each model carries its own backend, so the manager needs none of its own."""
+        settings = Settings(zeroconf="")
+        monkeypatch.setattr(main_module, "get_settings", lambda: settings)
+        monkeypatch.setattr(main_module, "setup_backend", lambda settings: None)
+        monkeypatch.setattr(main_module, "create_openai_client", lambda settings: None)
+
+        class FakeServer:
+            async def run(self, client_factory):
+                return None
+
+        monkeypatch.setattr(main_module.AsyncServer, "from_uri", lambda uri: FakeServer())
+
+        seen: list[dict] = []
+
+        class RecordingEngineManager:
+            def __init__(self, **kwargs):
+                seen.append(kwargs)
+
+            async def warmup(self):
+                return None
+
+            async def close(self):
+                return None
+
+        monkeypatch.setattr(main_module, "TtsEngineManager", RecordingEngineManager)
+        monkeypatch.setattr(main_module, "TtsEngineHub", lambda **kwargs: object())
+
+        await main_module.main()
+
+        assert len(seen) == 1
+        assert "backendType" not in seen[0]
+        assert "backend_type" not in seen[0]
 
 
 class TestConsoleScript:

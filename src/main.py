@@ -25,7 +25,6 @@ from src.tts.middleware import (
     ResolveLanguageMiddleware,
     SplitSentencesMiddleware,
 )
-from src.tts.models import BackendType
 from src.tts.preprocessing import (
     TextNormalizerFactory,
     TextSentencizerFactory,
@@ -36,13 +35,18 @@ setup_logging()
 
 
 def setup_backend(settings: Settings):
-    if settings.backend_type is BackendType.TORCH:
-        import torch
+    """Configure torch at startup, independently of what backends the models declare.
 
-        torch.set_num_threads(settings.torch.num_threads)
-        torch.set_num_interop_threads(settings.torch.num_interop_threads)
-        if settings.torch.flush_denormal and hasattr(torch, "set_flush_denormal"):
-            torch.set_flush_denormal(True)
+    Torch is a hard dependency of the shipped engines, so its thread settings apply
+    whether or not any served model executes on it. A model's backend is decided per
+    Model Info, not by this server-wide setup.
+    """
+    import torch
+
+    torch.set_num_threads(settings.torch.num_threads)
+    torch.set_num_interop_threads(settings.torch.num_interop_threads)
+    if settings.torch.flush_denormal and hasattr(torch, "set_flush_denormal"):
+        torch.set_flush_denormal(True)
 
 
 def create_openai_client(settings: OpenAiSettings) -> AsyncOpenAI:
@@ -147,7 +151,6 @@ async def main():
     validate_prompt_references(settings, data_storage)
     warn_unreachable_prompts(settings.normalization, data_storage)
     engine_manager = TtsEngineManager(
-        backendType=settings.backend_type,
         cache_half_life_seconds=settings.cache_half_life,
         cache_capacity=settings.max_models,
         inference_timeout=settings.inference_timeout,

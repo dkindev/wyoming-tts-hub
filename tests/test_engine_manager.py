@@ -55,7 +55,6 @@ def make_manager(
     storage = FakeDataStorage(models=models, voices=list(voices))
 
     manager = TtsEngineManager(
-        backendType=BackendType.TORCH,
         cache_half_life_seconds=half_life_seconds,
         cache_capacity=cache_capacity,
         inference_timeout=inference_timeout,
@@ -84,6 +83,25 @@ async def synthesize_via(manager, model_id=MODEL_ID, text="hello"):
 
 
 class TestWarmup:
+    async def test_warmup_uses_the_backend_each_model_declares(self):
+        """Warming hands each Model Info to the factory with its own backend."""
+        torch_model = make_model_info(id="torch_model", warmup=True)
+        openai_model = make_model_info(
+            id="openai_model", warmup=True, backend_type=BackendType.OPENAI
+        )
+        manager, factory, _ = make_manager(
+            models=[torch_model, openai_model],
+            engines={
+                "torch_model": make_engine("torch_model"),
+                "openai_model": make_engine("openai_model"),
+            },
+        )
+
+        await manager.warmup()
+        await manager.close()
+
+        assert factory.requested_backends == [BackendType.TORCH, BackendType.OPENAI]
+
     async def test_warmup_loads_only_models_flagged_for_warmup(self):
         """Only Model Infos flagged `warmup` are loaded at startup."""
         eager = make_model_info(id="eager", warmup=True)
@@ -376,6 +394,18 @@ class TestWarmup:
 
 
 class TestOnDemandLoading:
+    async def test_on_demand_loading_uses_the_models_declared_backend(self):
+        """A cold model is built through the factory with the backend it declares."""
+        manager, factory, _ = make_manager(
+            models=[make_model_info(id=MODEL_ID, backend_type=BackendType.OPENAI)],
+            engines={MODEL_ID: make_engine()},
+        )
+
+        await synthesize_via(manager)
+        await manager.close()
+
+        assert factory.requested_backends == [BackendType.OPENAI]
+
     async def test_first_request_loads_engine_and_second_reuses_it(self):
         """A Model Info's engine loads once on first use; later requests reuse it."""
         engine = make_engine()

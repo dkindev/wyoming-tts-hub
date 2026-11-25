@@ -135,6 +135,7 @@ Each key under `models:` (e.g. `silero_ru`) is the model's id, and names a **Mod
 | Field | Required | Default | Description |
 |-------|----------|---------|-------------|
 | `engine_type` | Yes | — | Which TTS Engine family builds it: `silero`, `qwen3`, `openai` |
+| `backend_type` | No | `torch` | Which backend executes it: `torch` or `openai`. An absent value means `torch` |
 | `languages` | Yes | — | Non-empty list of language codes it can speak, e.g. `[ru]`. A request carrying any other language is refused |
 | `enabled` | No | `true` | Whether this Model Info is served at all |
 | `warmup` | No | `false` | Whether an enabled Model Info is preloaded at startup rather than on first use |
@@ -164,11 +165,15 @@ the identity clients, `enabled`, `warmup`, logs, and operator-facing errors use.
 
 `engine_type` names the TTS Engine family that builds the model. `silero` and
 `qwen3` are implemented on the `torch` backend: [Silero](https://github.com/snakers4/silero-models)
-and [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS). The `openai` family is
-declared but not implemented: a model written as `openai` is read and served like
-any other, and then fails when its engine would be built — at startup for a model
-declared `warmup: true`, otherwise on the first request for it — with an error
-naming the family and the backend.
+and [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS). A model's own entry also
+names its `backend_type`, and an absent value means `torch`, so the examples above
+need not declare one. The `openai` backend is declared for later proxy work, but
+no engine is registered for it yet; the `openai` family is declared but not
+implemented: a model written as `openai` is read and served like any other, and
+then fails when its engine would be built — at startup for a model declared
+`warmup: true`, otherwise on the first request for it — with an error naming the
+family and the backend. Any other family/backend pair with no registered engine
+is refused the same way, naming both.
 
 #### Silero
 

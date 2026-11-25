@@ -132,6 +132,7 @@ def make_model_info(
     language_auto_detected=False,
     ssml_supported=False,
     warmup=False,
+    backend_type=BackendType.TORCH,
 ):
     return ModelInfo(
         id=id,
@@ -141,6 +142,7 @@ def make_model_info(
         language_auto_detected=language_auto_detected,
         ssml_supported=ssml_supported,
         warmup=warmup,
+        backend_type=backend_type,
     )
 
 
@@ -314,9 +316,11 @@ class FakeEngineFactory:
     def __init__(self, engines: dict[str, FakeTtsEngine] | None = None):
         self._engines = dict(engines or {})
         self.requested_model_ids: list[str] = []
+        self.requested_backends: list[BackendType] = []
 
-    def create(self, model_info: ModelInfo, backend_type: BackendType) -> TtsEngine:
+    def create(self, model_info: ModelInfo) -> TtsEngine:
         self.requested_model_ids.append(model_info.id)
+        self.requested_backends.append(model_info.backend_type)
         if model_info.id not in self._engines:
             self._engines[model_info.id] = FakeTtsEngine(model_info)
         return self._engines[model_info.id]
