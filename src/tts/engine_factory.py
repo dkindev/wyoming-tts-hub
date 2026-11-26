@@ -1,6 +1,8 @@
 import os
 from collections.abc import Callable
 
+from openai import AsyncOpenAI
+
 from src.config import Settings
 from src.tts.engine import TtsEngine
 from src.tts.models import ModelInfo
@@ -10,7 +12,12 @@ from src.tts.silero_engine import SileroTtsEngine
 
 
 class TtsEngineFactory:
-    def __init__(self, settings: Settings):
+    def __init__(
+        self,
+        settings: Settings,
+        openai_client_factory: Callable[..., AsyncOpenAI] | None = None,
+    ):
+        self._openai_client_factory = openai_client_factory
         self._builders: dict[str, Callable[[ModelInfo], TtsEngine]] = {
             # key: "{engine_type}__{backend_type}"
             "silero__torch": lambda model_info: SileroTtsEngine(
@@ -30,8 +37,7 @@ class TtsEngineFactory:
             "proxy__openai": self._create_openai_engine,
         }
 
-    @staticmethod
-    def _create_openai_engine(model_info: ModelInfo) -> OpenAiTtsEngine:
+    def _create_openai_engine(self, model_info: ModelInfo) -> OpenAiTtsEngine:
         """Build a Proxy engine from the service it names and its process-environment key.
 
         The named variable is the only source of the key: no dotenv file and no
@@ -55,6 +61,7 @@ class TtsEngineFactory:
             model_info=model_info,
             base_url=proxy_config.base_url,
             api_key=api_key,
+            client_factory=self._openai_client_factory,
         )
 
     def create(self, model_info: ModelInfo) -> TtsEngine:

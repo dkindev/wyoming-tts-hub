@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 import numpy as np
 from openai import AsyncOpenAI
@@ -16,16 +16,25 @@ RESPONSE_FORMAT = "pcm"
 class OpenAiTtsEngine(TtsEngine):
     """A TTS Engine that delegates each Sentence to an OpenAI-compatible audio API."""
 
-    def __init__(self, model_info: ModelInfo, base_url: str, api_key: str):
+    def __init__(
+        self,
+        model_info: ModelInfo,
+        base_url: str,
+        api_key: str,
+        client_factory: Callable[..., AsyncOpenAI] | None = None,
+    ):
         super().__init__(model_info)
         self._base_url = base_url
         self._api_key = api_key
+        self._client_factory = client_factory if client_factory is not None else AsyncOpenAI
         self._client: AsyncOpenAI | None = None
 
     async def _warmup(self, voices: list[Voice] | None = None) -> bool:
         # Building an SDK client is local work: it validates the URL and stores the key,
         # and makes no request, so a cold model is ready before the first Sentence.
-        self._client = AsyncOpenAI(base_url=self._base_url, api_key=self._api_key)
+        # The constructor is injectable so the provider boundary is testable without
+        # patching the SDK module the engine happens to import it from.
+        self._client = self._client_factory(base_url=self._base_url, api_key=self._api_key)
         return True
 
     async def close(self) -> None:

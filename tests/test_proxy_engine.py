@@ -154,20 +154,22 @@ def provider_response(*chunks: bytes):
 
 
 @pytest.fixture
-def provider(monkeypatch):
-    """A mocked provider client and the constructor the engine calls to build it."""
+def provider():
+    """A mocked provider client and the constructor handed to the engine."""
     client = unittest.mock.MagicMock()
     client.audio.speech.create = unittest.mock.AsyncMock()
     client.close = unittest.mock.AsyncMock()
     constructor = unittest.mock.MagicMock(return_value=client)
-    monkeypatch.setattr("src.tts.openai_engine.AsyncOpenAI", constructor)
     return client, constructor
 
 
-def build_engine(monkeypatch) -> OpenAiTtsEngine:
-    """Build the factory-resolved engine under test with a key in the process environment."""
+def build_engine(monkeypatch, constructor) -> OpenAiTtsEngine:
+    """Build the factory-resolved engine through the injected provider client seam."""
     monkeypatch.setenv(KEY_VARIABLE, "sk-provider-key")
-    return TtsEngineFactory(settings=Settings(_env_file=None)).create(proxy_model_info())
+    return TtsEngineFactory(
+        settings=Settings(_env_file=None),
+        openai_client_factory=constructor,
+    ).create(proxy_model_info())
 
 
 def proxy_voice(*, instruct: str | None = None):
@@ -182,11 +184,37 @@ def proxy_voice(*, instruct: str | None = None):
 
 
 @pytest.mark.asyncio
+class TestClientConstructorSeam:
+    async def test_the_engine_builds_its_client_from_an_injected_constructor(self, provider):
+        """The engine's public constructor accepts the provider client seam."""
+        client, constructor = provider
+        engine = OpenAiTtsEngine(
+            model_info=proxy_model_info(),
+            base_url=BASE_URL,
+            api_key="sk-provider-key",
+            client_factory=constructor,
+        )
+
+        await engine.warmup()
+
+        constructor.assert_called_once_with(base_url=BASE_URL, api_key="sk-provider-key")
+        client.audio.speech.create.assert_not_awaited()
+
+    async def test_an_engine_without_an_injected_constructor_still_warms_up(self, monkeypatch):
+        """Omitting the seam leaves a usable provider client in place."""
+        monkeypatch.setenv(KEY_VARIABLE, "sk-provider-key")
+        engine = TtsEngineFactory(settings=Settings(_env_file=None)).create(proxy_model_info())
+
+        await engine.warmup()
+        await engine.close()
+
+
+@pytest.mark.asyncio
 class TestProviderBoundary:
     async def test_warmup_builds_the_client_without_a_request(self, monkeypatch, provider):
         """The client is ready before synthesis, but warming makes no provider call."""
         client, constructor = provider
-        engine = build_engine(monkeypatch)
+        engine = build_engine(monkeypatch, constructor)
 
         await engine.warmup()
 
@@ -197,9 +225,9 @@ class TestProviderBoundary:
         self, monkeypatch, provider
     ):
         """Every sentence is sent to the provider with the local Voice's mapping."""
-        client, _ = provider
+        client, constructor = provider
         client.audio.speech.create.return_value = provider_response()
-        engine = build_engine(monkeypatch)
+        engine = build_engine(monkeypatch, constructor)
         voice = proxy_voice(instruct="Speak slowly and calmly.")
 
         [result async for result in engine.synthesize_pcm("Hello there.", voice, TextFormat.TEXT)]
@@ -215,9 +243,9 @@ class TestProviderBoundary:
         self, monkeypatch, provider
     ):
         """An absent or blank instruct is not forwarded as an empty instruction."""
-        client, _ = provider
+        client, constructor = provider
         client.audio.speech.create.return_value = provider_response()
-        engine = build_engine(monkeypatch)
+        engine = build_engine(monkeypatch, constructor)
 
         [result async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)]
 
@@ -225,11 +253,11 @@ class TestProviderBoundary:
 
     async def test_streamed_audio_is_reported_as_24k_16bit_mono(self, monkeypatch, provider):
         """The provider's PCM is handed to the Hub with the format it actually has."""
-        client, _ = provider
+        client, constructor = provider
         samples = struct.pack("<5h", 10, -20, 30, -40, 50)
         response = provider_response(samples[:4], samples[4:])
         client.audio.speech.create.return_value = response
-        engine = build_engine(monkeypatch)
+        engine = build_engine(monkeypatch, constructor)
 
         results = [
             result async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)
@@ -245,10 +273,10 @@ class TestProviderBoundary:
 
     async def test_an_odd_byte_is_carried_into_the_next_chunk(self, monkeypatch, provider):
         """A chunk boundary may fall inside a sample; the two halves still make one."""
-        client, _ = provider
+        client, constructor = provider
         samples = struct.pack("<3h", 100, 200, 300)
         client.audio.speech.create.return_value = provider_response(samples[:3], samples[3:])
-        engine = build_engine(monkeypatch)
+        engine = build_engine(monkeypatch, constructor)
 
         results = [
             result async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)
@@ -259,10 +287,10 @@ class TestProviderBoundary:
 
     async def test_a_trailing_odd_byte_is_never_half_a_sample(self, monkeypatch, provider):
         """A stray byte at the end of a stream is dropped, not emitted as a sample."""
-        client, _ = provider
+        client, constructor = provider
         sample = struct.pack("<h", 42)
         client.audio.speech.create.return_value = provider_response(sample + b"\x7f")
-        engine = build_engine(monkeypatch)
+        engine = build_engine(monkeypatch, constructor)
 
         results = [
             result async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)
@@ -272,8 +300,8 @@ class TestProviderBoundary:
 
     async def test_teardown_closes_the_client_once(self, monkeypatch, provider):
         """Closing an engine releases the provider connection, and stays idempotent."""
-        client, _ = provider
-        engine = build_engine(monkeypatch)
+        client, constructor = provider
+        engine = build_engine(monkeypatch, constructor)
         await engine.warmup()
 
         await engine.close()
@@ -286,7 +314,7 @@ class TestProviderBoundary:
         client, constructor = provider
         sample = struct.pack("<h", 7)
         client.audio.speech.create.return_value = provider_response(sample)
-        engine = build_engine(monkeypatch)
+        engine = build_engine(monkeypatch, constructor)
 
         await engine.warmup()
         await engine.close()
@@ -299,9 +327,9 @@ class TestProviderBoundary:
 
     async def test_a_provider_request_failure_names_the_local_model(self, monkeypatch, provider):
         """An upstream error is reported against the Model Info the client asked for."""
-        client, _ = provider
+        client, constructor = provider
         client.audio.speech.create.side_effect = RuntimeError("provider unavailable")
-        engine = build_engine(monkeypatch)
+        engine = build_engine(monkeypatch, constructor)
 
         with pytest.raises(RuntimeError, match=MODEL_ID):
             [
@@ -311,7 +339,7 @@ class TestProviderBoundary:
 
     async def test_a_provider_stream_failure_names_the_local_model(self, monkeypatch, provider):
         """An error part-way through a stream is attributed to the local model too."""
-        client, _ = provider
+        client, constructor = provider
 
         async def failing_stream():
             yield struct.pack("<h", 1)
@@ -320,7 +348,7 @@ class TestProviderBoundary:
         response = provider_response()
         response.aiter_bytes.return_value = failing_stream()
         client.audio.speech.create.return_value = response
-        engine = build_engine(monkeypatch)
+        engine = build_engine(monkeypatch, constructor)
 
         with pytest.raises(RuntimeError, match=MODEL_ID):
             [
