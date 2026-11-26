@@ -64,7 +64,9 @@ class SileroTtsEngine(TorchTtsEngine):
         )
 
     def _release_resources(self) -> None:
-        del self._loaded_model
+        # Clearing the reference (rather than deleting the attribute) keeps a second
+        # close harmless, so the engine can warm again after teardown.
+        self._loaded_model = None
         super()._release_resources()
 
     async def _warmup_on_device(

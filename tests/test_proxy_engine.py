@@ -163,6 +163,37 @@ def provider():
     return client, constructor
 
 
+class ProviderConnection:
+    """A provider client whose connection state can be observed after teardown.
+
+    Each connection streams a different sample, so the client that served a later
+    synthesis is identified by the audio it produced, not by a recorded call count.
+    """
+
+    def __init__(self, sample: bytes):
+        self.closed = False
+        self.audio = unittest.mock.MagicMock()
+        self.audio.speech.create = unittest.mock.AsyncMock(return_value=provider_response(sample))
+
+    async def close(self) -> None:
+        if self.closed:
+            raise AssertionError("provider connection released twice")
+        self.closed = True
+
+
+@pytest.fixture
+def provider_connections():
+    """Provider connections that report their state, and the constructor that builds them."""
+    clients: list[ProviderConnection] = []
+
+    def constructor(*, base_url, api_key):
+        client = ProviderConnection(struct.pack("<h", 7 + 2 * len(clients)))
+        clients.append(client)
+        return client
+
+    return clients, constructor
+
+
 def build_engine(monkeypatch, constructor) -> OpenAiTtsEngine:
     """Build the factory-resolved engine through the injected provider client seam."""
     monkeypatch.setenv(KEY_VARIABLE, "sk-provider-key")
@@ -298,22 +329,24 @@ class TestProviderBoundary:
 
         assert b"".join(result.audio.tobytes() for result in results) == sample
 
-    async def test_teardown_closes_the_client_once(self, monkeypatch, provider):
-        """Closing an engine releases the provider connection, and stays idempotent."""
-        client, constructor = provider
+    async def test_closing_twice_releases_the_provider_connection_once(
+        self, monkeypatch, provider_connections
+    ):
+        """A second close is harmless and never releases the same connection again."""
+        clients, constructor = provider_connections
         engine = build_engine(monkeypatch, constructor)
         await engine.warmup()
 
         await engine.close()
         await engine.close()
 
-        client.close.assert_awaited_once()
+        assert clients[0].closed
 
-    async def test_a_closed_engine_warms_again_on_next_use(self, monkeypatch, provider):
-        """Teardown leaves the engine cold rather than holding a closed client."""
-        client, constructor = provider
-        sample = struct.pack("<h", 7)
-        client.audio.speech.create.return_value = provider_response(sample)
+    async def test_a_closed_engine_builds_a_fresh_connection_on_next_use(
+        self, monkeypatch, provider_connections
+    ):
+        """Teardown leaves the engine cold, so the next request uses a new client."""
+        clients, constructor = provider_connections
         engine = build_engine(monkeypatch, constructor)
 
         await engine.warmup()
@@ -322,8 +355,10 @@ class TestProviderBoundary:
             result async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)
         ]
 
-        assert constructor.call_count == 2
-        assert b"".join(result.audio.tobytes() for result in results) == sample
+        assert len(clients) == 2
+        assert clients[0].closed is True
+        assert clients[1].closed is False
+        assert b"".join(result.audio.tobytes() for result in results) == struct.pack("<h", 9)
 
     async def test_a_provider_request_failure_names_the_local_model(self, monkeypatch, provider):
         """An upstream error is reported against the Model Info the client asked for."""

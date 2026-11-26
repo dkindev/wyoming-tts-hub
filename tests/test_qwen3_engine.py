@@ -337,6 +337,33 @@ class TestWarmup:
 
 
 @pytest.mark.asyncio
+class TestTeardown:
+    async def test_a_closed_engine_reloads_its_checkpoint_on_next_use(self, tmp_path):
+        """Teardown drops the checkpoint, so a later request synthesizes with a fresh one."""
+        engine = make_engine(tmp_path)
+        first = FakeQwenModel()
+        await warmup(engine, first)
+
+        await engine.close()
+        await engine.close()
+
+        second = FakeQwenModel(audio=np.array([0.5], dtype=np.float32))
+        with (
+            unittest.mock.patch(
+                "src.tts.qwen3_engine.snapshot_download", side_effect=write_checkpoint()
+            ),
+            unittest.mock.patch(
+                "src.tts.qwen3_engine.Qwen3TTSModel.from_pretrained", return_value=second
+            ),
+        ):
+            results = await synthesize(engine, make_voice())
+
+        assert first.generate_calls == []
+        assert second.generate_calls[0]["text"] == "Hello"
+        assert results[0].audio.tobytes() == np.array([16383], dtype=np.int16).tobytes()
+
+
+@pytest.mark.asyncio
 class TestLanguageMapping:
     @pytest.mark.parametrize(
         ("code", "name"),

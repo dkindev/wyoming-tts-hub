@@ -1,3 +1,5 @@
+import asyncio
+
 import numpy as np
 
 from src.tts.models import TextFormat
@@ -39,6 +41,88 @@ class TestWarmupProtocol:
 
         assert engine.warmup_count == 2
         assert engine.load_count == 1
+
+
+class ResourceHoldingEngine(FakeTtsEngine):
+    """A TTS Engine holding both a synchronous resource and a connection-owning client.
+
+    Its inherited `close` is the only teardown path; the test observes what that path
+    released through the state left behind, not through calls to the release hooks.
+    """
+
+    def __init__(self, model_info):
+        super().__init__(model_info)
+        self.resource: object | None = object()
+        self.client: object | None = object()
+
+    def _release_resources(self) -> None:
+        self.resource = None
+
+    async def _release_client(self) -> None:
+        self.client = None
+
+    async def _warmup(self, voices=None) -> bool:
+        loaded = await super()._warmup(voices)
+        self.resource = object()
+        self.client = object()
+        return loaded
+
+
+class BlockingWarmupEngine(FakeTtsEngine):
+    """A TTS Engine whose warm-up blocks, so teardown ordering can be observed."""
+
+    def __init__(self, model_info):
+        super().__init__(model_info)
+        self.warmup_started = asyncio.Event()
+        self.release_warmup = asyncio.Event()
+        self.order: list[str] = []
+
+    async def _warmup(self, voices=None) -> bool:
+        self.warmup_started.set()
+        await self.release_warmup.wait()
+        self.order.append("warmup")
+        return True
+
+    def _release_resources(self) -> None:
+        self.order.append("teardown")
+
+
+class TestTeardown:
+    """Closing a TTS Engine leaves it cold and ready to warm again."""
+
+    async def test_teardown_waits_for_a_warmup_in_progress(self):
+        """Warm-up and teardown share one lock, so teardown cannot cut a load short."""
+        engine = BlockingWarmupEngine(make_model_info(id=MODEL_ID))
+
+        warmup = asyncio.create_task(engine.warmup())
+        await engine.warmup_started.wait()
+        close = asyncio.create_task(engine.close())
+        await asyncio.sleep(0)
+        engine.release_warmup.set()
+        await asyncio.gather(warmup, close)
+
+        assert engine.order == ["warmup", "teardown"]
+
+    async def test_closing_releases_both_the_resources_and_the_client(self):
+        """One teardown path frees both kinds of state an Engine can hold."""
+        engine = ResourceHoldingEngine(make_model_info(id=MODEL_ID))
+
+        await engine.close()
+
+        assert engine.resource is None
+        assert engine.client is None
+
+    async def test_a_closed_engine_warms_again_on_its_next_use(self):
+        """Teardown does not leave a stale loaded state behind for later requests."""
+        engine, voice = make_engine()
+        other_voice = make_voice(voice_id=f"ru_RU-{MODEL_ID}-other", name="other", model=MODEL_ID)
+
+        await synthesize(engine, voice)
+        await engine.close()
+        await synthesize(engine, other_voice)
+
+        assert engine.warmup_voices[-1] == [other_voice]
+        assert len(engine.emitted_audio) == 2
 
 
 class TestContiguousAudio:

@@ -102,6 +102,42 @@ class TestWarmupVoicesIgnored:
         assert engine._sample_rate == 48000
 
 
+@pytest.mark.asyncio
+class TestTeardown:
+    async def test_closing_twice_leaves_the_engine_able_to_warm_again(self, tmp_path):
+        """Repeated teardown does not break the engine's next use."""
+        engine = make_engine(
+            tmp_path, registry_with_rates([48000]), {"ru": ["v5_6_ru"]}, model_id="v5_6_ru"
+        )
+
+        with loaded_silero_model():
+            await engine.warmup()
+        await engine.close()
+        await engine.close()
+
+        with loaded_silero_model() as reloaded:
+            results = await synthesize_with(engine, reloaded)
+
+        assert results[0].sample_rate == 48000
+        assert reloaded.requested_rates == [48000]
+
+    async def test_a_closed_engine_replaces_its_model_on_next_use(self, tmp_path):
+        """Synchronous release drops the loaded model, so the next use loads a fresh one."""
+        engine = make_engine(
+            tmp_path, registry_with_rates([48000]), {"ru": ["v5_6_ru"]}, model_id="v5_6_ru"
+        )
+
+        with loaded_silero_model() as first:
+            await engine.warmup()
+        await engine.close()
+        with loaded_silero_model() as second:
+            results = await synthesize_with(engine, second)
+
+        assert first.requested_rates == []
+        assert second.requested_rates == [48000]
+        assert results
+
+
 class TestResolveModelSection:
     def test_single_language_model_info_resolves_from_declared_section(self, tmp_path):
         """A single-language Model Info whose id sits in its declared section resolves to it."""
