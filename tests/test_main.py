@@ -46,6 +46,30 @@ def usable_settings():
     return OpenAiSettings(base_url="http://localhost:8080/v1", api_key="key")
 
 
+class TestImportIsSideEffectFree:
+    """Importing the server entry module reads no configuration."""
+
+    def test_import_succeeds_with_an_unreadable_dotenv(self, tmp_path):
+        """A private .env must not break collection by reaching Settings at import time.
+
+        Logging used to be configured at module scope, which built Settings and read
+        .env before any test fixture could make the suite hermetic.
+        """
+        dotenv = tmp_path / ".env"
+        dotenv.write_text("TTS_APP_NAME=from-dotenv\n")
+        dotenv.chmod(0)
+
+        result = subprocess.run(
+            [sys.executable, "-c", "import src.main"],
+            cwd=tmp_path,
+            env=subprocess_env(PYTHONPATH=str(REPO_ROOT)),
+            capture_output=True,
+            text=True,
+        )
+
+        assert result.returncode == 0, result.stderr
+
+
 class TestSetupBackend:
     def test_torch_backend_applies_thread_settings(self, monkeypatch):
         """The torch backend pushes the configured thread counts into torch."""
@@ -886,17 +910,18 @@ class TestConsoleScript:
         assert command.load() is main_module.run
 
     def test_the_command_starts_the_server(self, monkeypatch):
-        """Loading the command gives something that runs the server."""
-        started = []
+        """The command configures logging before it starts the server."""
+        events = []
 
         async def fake_main():
-            started.append(True)
+            events.append("server")
 
+        monkeypatch.setattr(main_module, "setup_logging", lambda: events.append("logging"))
         monkeypatch.setattr(main_module, "main", fake_main)
 
         installed_command().load()()
 
-        assert started == [True]
+        assert events == ["logging", "server"]
 
     def test_the_command_runs_with_no_arguments(self, tmp_path):
         """Bare, from a directory, it reads the configuration sitting beside it.

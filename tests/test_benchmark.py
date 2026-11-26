@@ -1,5 +1,8 @@
+from types import SimpleNamespace
+
 import pytest
 
+import benchmark_sample
 from benchmark_sample import (
     SAMPLE_TEXT,
     CountingTtsEngine,
@@ -107,6 +110,36 @@ class TestReport:
         report = SynthesisMeasurement().report()
 
         assert "First Frame:      N/A" in report
+
+
+class TestDirectRun:
+    """Run as a script, the benchmark configures its own logging."""
+
+    def test_running_directly_configures_logging(self, monkeypatch):
+        """It is not started through the server command, so nothing else sets logging up."""
+        events = []
+
+        monkeypatch.setattr(
+            benchmark_sample,
+            "setup_logging",
+            lambda: events.append("logging"),
+            raising=False,
+        )
+        monkeypatch.setattr(
+            benchmark_sample,
+            "parse_args",
+            lambda: SimpleNamespace(uri="tcp://127.0.0.1:0", voice=None, text=None, repeat=1),
+        )
+        monkeypatch.setattr(
+            benchmark_sample,
+            "run_benchmark",
+            lambda **kwargs: events.append("measure") or SynthesisMeasurement(),
+        )
+        monkeypatch.setattr(benchmark_sample.asyncio, "run", lambda value: value)
+
+        benchmark_sample.main()
+
+        assert events == ["logging", "measure"]
 
 
 class TestPeakMemory:

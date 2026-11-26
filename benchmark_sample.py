@@ -31,6 +31,7 @@ from wyoming.tts import Synthesize, SynthesizeVoice
 
 from src.config import Settings, config_to_predefined_data, get_settings
 from src.handler import TtsEngineHubEventHandler
+from src.logger import setup_logging
 from src.main import create_openai_client, setup_backend
 from src.tts.data_storage import InMemoryDataStorage
 from src.tts.engine import TtsEngine
@@ -511,6 +512,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    setup_logging()
 
     measurement = asyncio.run(
         run_benchmark(uri=args.uri, voice_id=args.voice, text=args.text, repeat=args.repeat)

@@ -34,8 +34,6 @@ from src.tts.preprocessing import (
     unreachable_normalization_prompts,
 )
 
-setup_logging()
-
 
 def setup_backend(settings: Settings):
     """Configure torch at startup, independently of what backends the models declare.
@@ -283,8 +281,10 @@ def run() -> None:
     """Start the server, and stop it without a traceback on Ctrl-C.
 
     This is what the installed command and `python -m src.main` both call, so the two
-    ways in start the server identically.
+    ways in start the server identically. Logging is configured here, at start-up,
+    rather than at import: importing this module must not read the configuration.
     """
+    setup_logging()
     try:
         asyncio.run(main())
     except KeyboardInterrupt:

@@ -4,7 +4,7 @@ import unittest.mock
 import pytest
 import torch
 
-from src.config import NormalizationSettings, Settings
+from src.config import NormalizationSettings, Settings, get_settings
 
 # ---------------------------------------------------------------------------
 # Fixtures — shared by all test files
@@ -41,7 +41,13 @@ def hermetic_environment(tmp_path, monkeypatch):
     The dotenv source is switched off outright rather than merely outvoted: outvoting
     it means every test has to set whatever it expects to win, which is how a local
     `.env` file ends up deciding what the suite asserts.
+
+    The cached Settings is cleared too: a Settings built by an earlier test would
+    otherwise carry its configuration into this one, whatever this fixture does to
+    the environment.
     """
+    get_settings.cache_clear()
+
     for name in [*os.environ, *STANDARD_OPENAI_ENV_VARS]:
         if name.startswith(SERVER_ENV_PREFIX) or name in STANDARD_OPENAI_ENV_VARS:
             monkeypatch.delenv(name, raising=False)
