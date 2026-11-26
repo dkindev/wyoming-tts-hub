@@ -2,6 +2,7 @@ import argparse
 import os
 import re
 from collections.abc import Iterator
+from dataclasses import replace
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -26,6 +27,7 @@ from src.tts.models import (
     TextFormat,
     Voice,
     VoiceNormalization,
+    resolve_upstream_id,
 )
 
 
@@ -634,6 +636,31 @@ def _voice_normalizations(
                     )
 
 
+def _model_info_from_config(model_id: str, model: ModelConfig) -> ModelInfo:
+    """Build one Model Info, resolving its Upstream Id through the domain rule."""
+    info = ModelInfo(
+        id=model_id,
+        engine_type=model.engine_type,
+        backend_type=model.backend_type,
+        proxy_config=(
+            ProxyConfig(
+                base_url=model.proxy_config.base_url,
+                api_key_env=model.proxy_config.api_key_env,
+            )
+            if model.proxy_config is not None
+            else None
+        ),
+        languages=tuple(model.languages),
+        upstream_id=model.upstream_id,
+        ssml_supported=model.ssml_supported,
+        language_auto_detected=model.language_auto_detected,
+        hash_prefix=model.hash_prefix or None,
+        revision=model.revision or None,
+        warmup=model.warmup,
+    )
+    return replace(info, upstream_id=resolve_upstream_id(info))
+
+
 def models_to_predefined_data(
     models: dict[str, ModelConfig], prompts: dict[str, PromptConfig] | None = None
 ) -> PredefinedData:
@@ -648,29 +675,7 @@ def models_to_predefined_data(
     # collection below is built directly from this one view of the Enabled Model Infos.
     served = tuple(_served_models(models))
 
-    model_infos = tuple(
-        ModelInfo(
-            id=model_id,
-            engine_type=model.engine_type,
-            backend_type=model.backend_type,
-            proxy_config=(
-                ProxyConfig(
-                    base_url=model.proxy_config.base_url,
-                    api_key_env=model.proxy_config.api_key_env,
-                )
-                if model.proxy_config is not None
-                else None
-            ),
-            languages=tuple(model.languages),
-            upstream_id=(model.upstream_id or "").strip() or model_id,
-            ssml_supported=model.ssml_supported,
-            language_auto_detected=model.language_auto_detected,
-            hash_prefix=model.hash_prefix or None,
-            revision=model.revision or None,
-            warmup=model.warmup,
-        )
-        for model_id, model in served
-    )
+    model_infos = tuple(_model_info_from_config(model_id, model) for model_id, model in served)
 
     voices = tuple(
         Voice(

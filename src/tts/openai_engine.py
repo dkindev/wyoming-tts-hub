@@ -4,7 +4,7 @@ import numpy as np
 from openai import AsyncOpenAI
 
 from src.tts.engine import TtsEngine
-from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice
+from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice, resolve_upstream_id
 
 SAMPLE_RATE = 24000
 """The provider's speech endpoint returns 24 kHz PCM, whatever the local models use."""
@@ -37,11 +37,6 @@ class OpenAiTtsEngine(TtsEngine):
             if client is not None:
                 await client.close()
 
-    @staticmethod
-    def _upstream_id(model_info: ModelInfo) -> str:
-        """The provider model name, falling back to the local id when none is named."""
-        return (model_info.upstream_id or "").strip() or model_info.id
-
     async def _synthesize_pcm(
         self,
         text: str,
@@ -59,7 +54,7 @@ class OpenAiTtsEngine(TtsEngine):
         assert client is not None
 
         request: dict[str, str] = {
-            "model": self._upstream_id(self._model_info),
+            "model": resolve_upstream_id(self._model_info),
             "voice": voice.speaker,
             "input": text,
             "response_format": RESPONSE_FORMAT,

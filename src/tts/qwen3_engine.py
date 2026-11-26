@@ -12,7 +12,7 @@ from loguru import logger
 from qwen_tts import Qwen3TTSModel
 
 from src.tts.engine import TorchTtsEngine
-from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice
+from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice, resolve_upstream_id
 from src.tts.voice_prompt_cache import VoicePromptCache
 
 CHECKPOINT_DIRECTORY = "qwen3"
@@ -160,11 +160,6 @@ class Qwen3TtsEngine(TorchTtsEngine):
     def _non_empty_string(value: Any) -> str | None:
         return value if isinstance(value, str) and value else None
 
-    @staticmethod
-    def _upstream_id(model_info: ModelInfo) -> str:
-        """The artifact to fetch, falling back to the local id when none is named."""
-        return (model_info.upstream_id or "").strip() or model_info.id
-
     def _checkpoint_dir(self, model_info: ModelInfo) -> str:
         """The directory under the Models directory this checkpoint is kept in.
 
@@ -173,7 +168,9 @@ class Qwen3TtsEngine(TorchTtsEngine):
         dropped rather than followed.
         """
         parts = [
-            part for part in self._upstream_id(model_info).split("/") if part not in ("", ".", "..")
+            part
+            for part in resolve_upstream_id(model_info).split("/")
+            if part not in ("", ".", "..")
         ]
         return os.path.join(self._models_dir, CHECKPOINT_DIRECTORY, *parts)
 
@@ -182,7 +179,7 @@ class Qwen3TtsEngine(TorchTtsEngine):
 
         try:
             snapshot_download(
-                repo_id=self._upstream_id(model_info),
+                repo_id=resolve_upstream_id(model_info),
                 revision=model_info.revision,
                 local_dir=checkpoint_dir,
             )

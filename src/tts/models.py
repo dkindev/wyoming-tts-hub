@@ -91,6 +91,16 @@ class ModelInfo:
     proxy_config: ProxyConfig | None = None
 
 
+def resolve_upstream_id(model_info: ModelInfo) -> str:
+    """The name this Model Info uses upstream, whether an artifact or a provider model.
+
+    An absent, empty or whitespace-only Upstream Id means the local id is used;
+    a declared one passes through. Configuration translation and every TTS Engine
+    ask this one rule rather than restating it.
+    """
+    return (model_info.upstream_id or "").strip() or model_info.id
+
+
 @dataclass(frozen=True, slots=True)
 class Voice:
     id: str
