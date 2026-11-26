@@ -123,7 +123,6 @@ class TestDirectRun:
             benchmark_sample,
             "setup_logging",
             lambda: events.append("logging"),
-            raising=False,
         )
         monkeypatch.setattr(
             benchmark_sample,

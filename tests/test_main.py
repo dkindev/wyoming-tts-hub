@@ -53,14 +53,26 @@ class TestImportIsSideEffectFree:
         """A private .env must not break collection by reaching Settings at import time.
 
         Logging used to be configured at module scope, which built Settings and read
-        .env before any test fixture could make the suite hermetic.
+        .env before any test fixture could make the suite hermetic. The spies make the
+        check hold even where file permissions cannot make .env unreadable.
         """
         dotenv = tmp_path / ".env"
         dotenv.write_text("TTS_APP_NAME=from-dotenv\n")
         dotenv.chmod(0)
 
+        script = """
+import src.config
+import src.logger
+
+def forbidden(*args, **kwargs):
+    raise AssertionError("the entry module touched settings or logging at import")
+
+src.config.Settings.__init__ = forbidden
+src.logger.setup_logging = forbidden
+import src.main
+"""
         result = subprocess.run(
-            [sys.executable, "-c", "import src.main"],
+            [sys.executable, "-c", script],
             cwd=tmp_path,
             env=subprocess_env(PYTHONPATH=str(REPO_ROOT)),
             capture_output=True,

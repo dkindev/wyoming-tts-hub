@@ -13,5 +13,9 @@ def test_a_test_can_cache_settings(monkeypatch):
 
 
 def test_the_next_test_does_not_inherit_them():
-    """A cached Settings from an earlier test is not this test's configuration."""
+    """A cached Settings from the preceding test is not this test's configuration.
+
+    Run in the same process as `test_a_test_can_cache_settings`, which primes the
+    cache; the autouse fixture must discard it before this test reads settings.
+    """
     assert get_settings().app_name == "Wyoming TTS Hub"
