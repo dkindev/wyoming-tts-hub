@@ -661,7 +661,7 @@ def _model_info_from_config(model_id: str, model: ModelConfig) -> ModelInfo:
     return replace(info, upstream_id=resolve_upstream_id(info))
 
 
-def models_to_predefined_data(
+def config_to_predefined_data(
     models: dict[str, ModelConfig], prompts: dict[str, PromptConfig] | None = None
 ) -> PredefinedData:
     """Turn the config.yml `models` and `prompts` blocks into the data the storage indexes.

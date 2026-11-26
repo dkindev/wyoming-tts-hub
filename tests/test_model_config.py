@@ -13,7 +13,7 @@ import pytest
 import yaml
 from wyoming.info import Describe, Info
 
-from src.config import Settings, models_to_predefined_data
+from src.config import Settings, config_to_predefined_data
 from src.handler import TtsEngineHubEventHandler
 from src.tts.data_storage import InMemoryDataStorage
 from src.tts.engine_hub import TtsEngineHub
@@ -38,7 +38,7 @@ def settings_from_config(tmp_path: Path, body: str, monkeypatch) -> Settings:
 
 
 def storage_from_settings(settings: Settings) -> InMemoryDataStorage:
-    return InMemoryDataStorage(models_to_predefined_data(settings.models))
+    return InMemoryDataStorage(config_to_predefined_data(settings.models))
 
 
 def shipped_storage() -> InMemoryDataStorage:
@@ -185,7 +185,7 @@ class TestConfigurationBuildsImmutableCollections:
         )
         settings = settings_from_config(tmp_path, body, monkeypatch)
 
-        data = models_to_predefined_data(settings.models)
+        data = config_to_predefined_data(settings.models)
 
         assert isinstance(data.models, tuple)
         assert isinstance(data.voices, tuple)
@@ -194,7 +194,7 @@ class TestConfigurationBuildsImmutableCollections:
         assert [vn.voice_id for vn in data.voice_normalizations] == ["plain-aidar"]
 
     def test_an_absent_prompt_registry_yields_an_empty_tuple(self):
-        data = models_to_predefined_data(Settings(_env_file=None).models)
+        data = config_to_predefined_data(Settings(_env_file=None).models)
 
         assert data.prompts == ()
         assert isinstance(data.prompts, tuple)
@@ -205,7 +205,7 @@ class TestConfigurationBuildsImmutableCollections:
         monkeypatch.setenv("TTS_CONFIG_PATH", str(config_path))
         settings = Settings()
 
-        data = models_to_predefined_data(settings.models, settings.prompts)
+        data = config_to_predefined_data(settings.models, settings.prompts)
 
         assert isinstance(data.prompts, tuple)
         assert [prompt.id for prompt in data.prompts] == ["ru_text"]

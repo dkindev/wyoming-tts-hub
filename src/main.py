@@ -12,8 +12,8 @@ from src.config import (
     NormalizationSettings,
     OpenAiSettings,
     Settings,
+    config_to_predefined_data,
     get_settings,
-    models_to_predefined_data,
 )
 from src.handler import TtsEngineHubEventHandler
 from src.logger import setup_logging
@@ -202,7 +202,7 @@ async def main():
     server = AsyncServer.from_uri(settings.uri)
 
     normalization_client = create_openai_client(settings.normalization.openai)
-    data_storage = InMemoryDataStorage(models_to_predefined_data(settings.models, settings.prompts))
+    data_storage = InMemoryDataStorage(config_to_predefined_data(settings.models, settings.prompts))
     validate_prompt_references(settings, data_storage)
     warn_unreachable_prompts(settings.normalization, data_storage)
     engine_manager = TtsEngineManager(

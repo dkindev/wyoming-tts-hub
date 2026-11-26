@@ -23,7 +23,7 @@ from src.config import (
     PromptConfig,
     Settings,
     TextFormatNormalizationSettings,
-    models_to_predefined_data,
+    config_to_predefined_data,
 )
 from src.main import (
     create_openai_client,
@@ -228,7 +228,7 @@ class TestValidatePromptReferences:
             registry={"ru_text": PromptConfig(text="t", model="m")},
             text={"ru": "ru_text"},
         )
-        storage = InMemoryDataStorage(models_to_predefined_data(settings.models, settings.prompts))
+        storage = InMemoryDataStorage(config_to_predefined_data(settings.models, settings.prompts))
 
         assert validate_prompt_references(settings, storage) is None
 

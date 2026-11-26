@@ -11,7 +11,7 @@ import yaml
 from wyoming.audio import AudioChunk, AudioStart
 from wyoming.event import Event, read_event
 
-from src.config import PromptConfig, Settings, models_to_predefined_data
+from src.config import PromptConfig, Settings, config_to_predefined_data
 from src.tts.data_storage import DataStorage, InMemoryDataStorage
 from src.tts.engine import TtsEngine
 from src.tts.engine_hub import TtsEngineHub
@@ -50,7 +50,7 @@ def storage_for_models(
     storage under test.
     """
     settings = Settings(models=models, _env_file=None)
-    return InMemoryDataStorage(models_to_predefined_data(settings.models, prompts))
+    return InMemoryDataStorage(config_to_predefined_data(settings.models, prompts))
 
 
 def models_yml_path(models_dir: str) -> str:
