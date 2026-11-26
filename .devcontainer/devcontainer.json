@@ -8,7 +8,7 @@
 	},
 
 	// 1. Use 'forwardPorts' to make a list of ports inside the container available locally.
-	"forwardPorts": [59125],
+	// "forwardPorts": [59125],
 
 	// 2. Use 'mounts' to make a list of local directories available inside the container. More info: https://code.visualstudio.com/remote/advancedcontainers/add-local-file-mount
 	// "mounts": [],
@@ -87,17 +87,16 @@
 
 	// 8. Use 'onCreateCommand' to run commands INSIDE THE CONTAINER after it started for the first time.
 	// "onCreateCommand": "",
-	"onCreateCommand": "curl -fsSL https://opencode.ai/install | bash",
 	
 	// 9. Use 'updateContentCommand' to run commands if the root filetree have any changes, during container creation.
 	// "updateContentCommand": "",
 
 	// 10. Use 'postCreateCommand' to run commands after the container is created.
-	// "postCreateCommand": "pip3 install --user -r requirements.txt",
-    // "postCreateCommand": "curl -fsSL https://opencode.ai/install | bash",
+    // "postCreateCommand": ""
 
 	// 11. Use 'postStartCommand' to run a command each time the container starts successfully.
 	// "postStartCommand": "",
+	"postStartCommand": "sudo /usr/local/bin/setup-agent.sh"
 	
 	// 12. Use 'postAttachCommand' to run a command each time a tool attaches to the container successfully. 
 	// "postAttachCommand": "",
