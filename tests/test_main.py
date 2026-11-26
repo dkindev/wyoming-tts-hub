@@ -29,6 +29,7 @@ from src.main import (
     create_openai_client,
     setup_backend,
     validate_prompt_references,
+    validate_proxy_config,
     warn_unreachable_prompts,
 )
 from src.tts.data_storage import InMemoryDataStorage
@@ -316,6 +317,223 @@ class TestValidatePromptReferences:
         assert validate_prompt_references(settings, storage) is None
 
 
+PROXY_KEY_VARIABLE = "TTS_HUB_PROXY_KEY"
+"""The process environment variable the proxy test models name for their key."""
+
+
+def proxy_settings(*, model=None, **settings_overrides):
+    """Settings holding one enabled Proxy Model Info, with fields overridden as needed."""
+    declared = {
+        "engine_type": "proxy",
+        "backend_type": "openai",
+        "languages": ["en"],
+        "upstream_id": "tts-1-hd",
+        "proxy_config": {
+            "base_url": "https://api.openai.com/v1",
+            "api_key_env": PROXY_KEY_VARIABLE,
+        },
+    }
+    declared.update(model or {})
+    return Settings(models={"proxy_model": declared}, _env_file=None, **settings_overrides)
+
+
+class TestValidateProxyConfig:
+    """An enabled Proxy Model Info with unusable provider configuration fails startup."""
+
+    def test_a_valid_enabled_proxy_model_passes(self, monkeypatch):
+        """A complete proxy entry with its key in the process environment is accepted."""
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+
+        assert validate_proxy_config(proxy_settings()) is None
+
+    def test_a_missing_proxy_config_fails_naming_the_model_and_field(self, monkeypatch):
+        """Without a service to connect to the entry cannot be served."""
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_proxy_config(proxy_settings(model={"proxy_config": None}))
+
+        message = str(exc_info.value)
+        assert "proxy_model" in message
+        assert "proxy_config" in message
+
+    @pytest.mark.parametrize(
+        "base_url", ["", "   ", "ftp://api.example.com/v1", "not-a-url", "http://"]
+    )
+    def test_a_blank_or_non_http_base_url_fails(self, monkeypatch, base_url):
+        """Only a non-blank http(s) URL names a provider endpoint."""
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+        settings = proxy_settings(
+            model={"proxy_config": {"base_url": base_url, "api_key_env": PROXY_KEY_VARIABLE}}
+        )
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_proxy_config(settings)
+
+        message = str(exc_info.value)
+        assert "proxy_model" in message
+        assert "base_url" in message
+
+    def test_an_http_base_url_passes(self, monkeypatch):
+        """Plain http is accepted alongside https, as an OpenAI-compatible service may use it."""
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+        settings = proxy_settings(
+            model={
+                "proxy_config": {
+                    "base_url": "http://localhost:8080/v1",
+                    "api_key_env": PROXY_KEY_VARIABLE,
+                }
+            }
+        )
+
+        assert validate_proxy_config(settings) is None
+
+    @pytest.mark.parametrize("variable", ["", "   "])
+    def test_a_blank_api_key_env_fails(self, monkeypatch, variable):
+        """A blank variable name cannot identify a key to read."""
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+        settings = proxy_settings(
+            model={
+                "proxy_config": {"base_url": "https://api.openai.com/v1", "api_key_env": variable}
+            }
+        )
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_proxy_config(settings)
+
+        message = str(exc_info.value)
+        assert "proxy_model" in message
+        assert "api_key_env" in message
+
+    @pytest.mark.parametrize("value", [None, "", "  "])
+    def test_an_unset_or_empty_named_variable_fails(self, monkeypatch, value):
+        """The named variable must hold a non-empty value in the process environment."""
+        if value is None:
+            monkeypatch.delenv(PROXY_KEY_VARIABLE, raising=False)
+        else:
+            monkeypatch.setenv(PROXY_KEY_VARIABLE, value)
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_proxy_config(proxy_settings())
+
+        message = str(exc_info.value)
+        assert "proxy_model" in message
+        assert "api_key_env" in message
+        assert PROXY_KEY_VARIABLE in message
+
+    def test_a_key_only_in_dotenv_does_not_satisfy_api_key_env(self, monkeypatch, tmp_path):
+        """Validation reads the process environment, never .env or a standard-name variable."""
+        (tmp_path / ".env").write_text(f"{PROXY_KEY_VARIABLE}=sk-from-dotenv\n")
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-standard-name")
+        monkeypatch.delenv(PROXY_KEY_VARIABLE, raising=False)
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_proxy_config(proxy_settings())
+
+        assert PROXY_KEY_VARIABLE in str(exc_info.value)
+
+    def test_a_padded_variable_name_is_read_literally(self, monkeypatch):
+        """The engine resolves the name as written, so validation must do the same."""
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+        settings = proxy_settings(
+            model={
+                "proxy_config": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": f" {PROXY_KEY_VARIABLE} ",
+                }
+            }
+        )
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_proxy_config(settings)
+
+        assert PROXY_KEY_VARIABLE in str(exc_info.value)
+
+    @pytest.mark.parametrize("upstream_id", [None, "", "   "])
+    def test_an_undeclared_upstream_id_fails(self, monkeypatch, upstream_id):
+        """The fallback to the local id is not an acceptable provider model name."""
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_proxy_config(proxy_settings(model={"upstream_id": upstream_id}))
+
+        message = str(exc_info.value)
+        assert "proxy_model" in message
+        assert "upstream_id" in message
+
+    def test_every_fault_is_reported_in_one_error(self, monkeypatch):
+        """An operator fixing a configuration sees every Model Info and field at once."""
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+        settings = Settings(
+            models={
+                "first": {
+                    "engine_type": "proxy",
+                    "backend_type": "openai",
+                    "languages": ["en"],
+                },
+                "second": {
+                    "engine_type": "proxy",
+                    "backend_type": "openai",
+                    "languages": ["en"],
+                    "upstream_id": "tts-1",
+                    "proxy_config": {"base_url": "ftp://api.example.com/v1", "api_key_env": ""},
+                },
+                "healthy": {
+                    "engine_type": "proxy",
+                    "backend_type": "openai",
+                    "languages": ["en"],
+                    "upstream_id": "tts-1-hd",
+                    "proxy_config": {
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": PROXY_KEY_VARIABLE,
+                    },
+                },
+            },
+            _env_file=None,
+        )
+
+        with pytest.raises(ValueError) as exc_info:
+            validate_proxy_config(settings)
+
+        message = str(exc_info.value)
+        for expected in (
+            "first",
+            "second",
+            "proxy_config",
+            "upstream_id",
+            "base_url",
+            "api_key_env",
+        ):
+            assert expected in message, f"{expected} missing from: {message}"
+        assert "healthy" not in message
+
+    def test_a_disabled_proxy_model_is_not_checked(self, monkeypatch):
+        """A staged entry with no key and no Upstream Id stays inert until enabled."""
+        monkeypatch.delenv(PROXY_KEY_VARIABLE, raising=False)
+        settings = proxy_settings(model={"enabled": False, "upstream_id": None})
+
+        assert validate_proxy_config(settings) is None
+
+    def test_ssml_support_is_not_checked(self, monkeypatch):
+        """SSML is refused later at request time, not by proxy configuration validation."""
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+
+        assert validate_proxy_config(proxy_settings(model={"ssml_supported": True})) is None
+
+    def test_a_non_proxy_model_with_a_proxy_config_is_not_checked(self, monkeypatch):
+        """Only Proxy Model Infos are in scope, whatever configuration another family carries."""
+        monkeypatch.delenv(PROXY_KEY_VARIABLE, raising=False)
+        settings = proxy_settings(model={"engine_type": "silero", "backend_type": "torch"})
+
+        assert validate_proxy_config(settings) is None
+
+    def test_a_backend_without_an_engine_is_not_checked(self, monkeypatch):
+        """An unsupported family/backend pair is refused later, when its engine is built."""
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+
+        assert validate_proxy_config(proxy_settings(model={"backend_type": "torch"})) is None
+
+
 COMMAND = "wyoming-tts-hub"
 """The command the distribution installs, named for the distribution."""
 
@@ -530,6 +748,126 @@ class TestEngineManagerWiring:
         assert len(seen) == 1
         assert "backendType" not in seen[0]
         assert "backend_type" not in seen[0]
+
+
+class TestProxyValidationWiring:
+    """The proxy check is a startup gate, before backend setup and the server bind."""
+
+    @staticmethod
+    async def start(settings, monkeypatch):
+        """Run main() with the server and engine stack stubbed, returning what it reached."""
+        monkeypatch.setattr(main_module, "get_settings", lambda: settings)
+        monkeypatch.setattr(main_module, "setup_backend", lambda settings: None)
+        monkeypatch.setattr(main_module, "create_openai_client", lambda settings: None)
+
+        reached = []
+
+        class FakeServer:
+            async def run(self, client_factory):
+                reached.append("server")
+
+        monkeypatch.setattr(main_module.AsyncServer, "from_uri", lambda uri: FakeServer())
+
+        class FakeEngineManager:
+            def __init__(self, **kwargs):
+                pass
+
+            async def warmup(self):
+                return None
+
+            async def close(self):
+                return None
+
+        monkeypatch.setattr(main_module, "TtsEngineManager", FakeEngineManager)
+        monkeypatch.setattr(main_module, "TtsEngineHub", lambda **kwargs: object())
+
+        await main_module.main()
+        return reached
+
+    @pytest.mark.asyncio
+    async def test_an_invalid_proxy_model_stops_startup_before_anything_is_built(self, monkeypatch):
+        """The bad entry fails `main()` itself, not a later engine build or request."""
+        settings = proxy_settings(model={"proxy_config": None}, zeroconf="")
+        monkeypatch.setattr(main_module, "get_settings", lambda: settings)
+
+        reached = []
+        monkeypatch.setattr(
+            main_module, "setup_backend", lambda settings: reached.append("backend")
+        )
+        monkeypatch.setattr(
+            main_module.AsyncServer,
+            "from_uri",
+            lambda uri: reached.append("server"),
+        )
+        monkeypatch.setattr(
+            main_module,
+            "TtsEngineFactory",
+            lambda **kwargs: reached.append("factory"),
+        )
+
+        with pytest.raises(ValueError, match="proxy_config"):
+            await main_module.main()
+
+        assert reached == []
+
+    @pytest.mark.parametrize(
+        "overrides, expected",
+        [
+            ({"proxy_config": None}, "proxy_config"),
+            (
+                {
+                    "proxy_config": {
+                        "base_url": "ftp://api.example.com/v1",
+                        "api_key_env": PROXY_KEY_VARIABLE,
+                    }
+                },
+                "base_url",
+            ),
+            (
+                {
+                    "proxy_config": {
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": "",
+                    }
+                },
+                "api_key_env",
+            ),
+            ({"upstream_id": None}, "upstream_id"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_each_fault_stops_startup(self, monkeypatch, overrides, expected):
+        """Every rule is enforced by startup, not only by the validator in isolation."""
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+        settings = proxy_settings(model=overrides, zeroconf="")
+
+        with pytest.raises(ValueError, match=expected):
+            await self.start(settings, monkeypatch)
+
+    @pytest.mark.asyncio
+    async def test_an_unset_key_stops_startup(self, monkeypatch):
+        """A named variable with no value refuses startup too."""
+        monkeypatch.delenv(PROXY_KEY_VARIABLE, raising=False)
+        settings = proxy_settings(zeroconf="")
+
+        with pytest.raises(ValueError, match="api_key_env"):
+            await self.start(settings, monkeypatch)
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"ssml_supported": True},
+            {"engine_type": "silero", "backend_type": "torch"},
+            {"backend_type": "torch"},
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_cases_left_to_later_checks_do_not_stop_startup(self, monkeypatch, overrides):
+        """SSML, a non-proxy proxy_config and an unregistered backend pass this gate."""
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+        settings = proxy_settings(model=overrides, zeroconf="")
+
+        assert await self.start(settings, monkeypatch) == ["server"]
 
 
 class TestConsoleScript:

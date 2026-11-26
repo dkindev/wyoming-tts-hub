@@ -1218,6 +1218,19 @@ class TestProxyDocumentation:
         assert "fails engine construction" in section
         assert "naming the model and the variable" in section
 
+    def test_the_section_states_the_startup_validation_rules(self):
+        """Every fault an enabled proxy entry can have is documented in one place."""
+        section = " ".join(proxy_section().split())
+
+        assert "non-blank `http(s)` `base_url`" in section
+        assert "non-blank `api_key_env`" in section
+        assert "`upstream_id` explicitly" in section
+        assert "Every fault is reported in one error" in section
+        assert "disabled entries are not checked" in section
+        assert "exists only in `.env` does not satisfy" in section
+        assert "SSML support" in section
+        assert "family/backend" in section
+
     def test_the_section_attributes_proxy_voices_to_the_openai_guide(self):
         """A reader is told where the provider voice names come from."""
         section = " ".join(proxy_section().split())

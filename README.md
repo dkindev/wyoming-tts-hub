@@ -285,6 +285,16 @@ or empty variable fails engine construction, naming the model and the variable.
 Export a value for the variable you named before enabling the model; `enabled:
 false` keeps this example inert until then.
 
+Every **enabled** Proxy Model Info is checked at startup. It must declare
+`proxy_config` with a non-blank `http(s)` `base_url` and a non-blank `api_key_env`
+naming a variable that holds a non-empty value in the process environment, and it
+must declare `upstream_id` explicitly rather than inherit the local id. Every
+fault is reported in one error naming the Model Info and the field; disabled
+entries are not checked, and a key that exists only in `.env` does not satisfy
+the check. SSML support and family/backend compatibility are refused later by
+the checks that already handle them; `proxy_config` on another family is ignored
+here.
+
 Proxy declares `ssml_supported: false`, so an SSML request against it is refused.
 Synthesis returns the provider's 24,000 Hz, 16-bit, mono PCM, streamed to the
 client as it arrives.

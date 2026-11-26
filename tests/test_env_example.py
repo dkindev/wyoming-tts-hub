@@ -186,3 +186,19 @@ class TestValuesMatchTheShippedConfiguration:
         assert (
             from_env.lower() == str(from_config).lower()
         ), f"{key} is {from_env!r} in .env.example but {from_config!r} in config.yml"
+
+
+class TestProxyKeyStaysOutOfTheTemplate:
+    """A Proxy Model Info names its own key variable; the template must not advertise one."""
+
+    def test_no_shipped_proxy_key_variable_is_documented(self):
+        """Copying .env.example must never look like a way to supply a proxy credential."""
+        models = yaml.safe_load(CONFIG_YML.read_text())["models"]
+        proxy_key_variables = {
+            written["proxy_config"]["api_key_env"]
+            for written in models.values()
+            if written.get("proxy_config")
+        }
+
+        assert proxy_key_variables
+        assert not proxy_key_variables & set(env_pairs())
