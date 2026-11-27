@@ -325,6 +325,22 @@ class TestProviderBoundary:
         )
         assert b"".join(result.audio.tobytes() for result in results) == samples
 
+    async def test_an_empty_provider_delivery_yields_no_result_and_keeps_the_samples(
+        self, monkeypatch, provider
+    ):
+        """An empty delivery is not a Chunk, and does not disturb the samples around it."""
+        client, constructor = provider
+        samples = struct.pack("<3h", 11, -22, 33)
+        provider_stream(client, samples[:3], b"", samples[3:])
+        engine = build_engine(monkeypatch, constructor)
+
+        results = [
+            result async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)
+        ]
+
+        assert [len(result.audio) for result in results] == [1, 2]
+        assert b"".join(result.audio.tobytes() for result in results) == samples
+
     async def test_an_odd_byte_is_carried_into_the_next_chunk(self, monkeypatch, provider):
         """A chunk boundary may fall inside a sample; the two halves still make one."""
         client, constructor = provider
