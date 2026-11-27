@@ -1,7 +1,7 @@
 from collections.abc import AsyncIterator, Callable
 
 import numpy as np
-from openai import AsyncOpenAI
+from openai import APIError, AsyncOpenAI
 
 from src.tts.engine import TtsEngine
 from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice, resolve_upstream_id
@@ -70,29 +70,35 @@ class OpenAiTtsEngine(TtsEngine):
         if instruction:
             request["instructions"] = instruction
 
+        carry = bytearray()
+
         try:
-            response = await client.audio.speech.create(**request)
+            async with client.audio.speech.with_streaming_response.create(**request) as response:
+                async for chunk in response.iter_bytes():
+                    if not chunk:
+                        continue
+
+                    carry.extend(chunk)
+
+                    # Calculate the boundary as a multiple of 2 bytes (int16)
+                    aligned_len = len(carry) - (len(carry) % 2)
+
+                    if aligned_len > 0:
+                        # Extract the aligned data and keep the remainder (0 or 1 byte)
+                        data = bytes(carry[:aligned_len])
+                        del carry[:aligned_len]
+
+                        yield TtsResult(
+                            audio=np.frombuffer(data, dtype="<i2").copy(),
+                            sample_rate=SAMPLE_RATE,
+                            bytes_per_sample=2,
+                            channels=1,
+                        )
+        except APIError as e:
+            raise RuntimeError(
+                f"OpenAI API error for model '{self._model_info.id}': {e.message}"
+            ) from e
         except Exception as e:
             raise RuntimeError(
-                f"Failed to synthesize with provider model '{self._model_info.id}'"
+                f"Unexpected error streaming audio for model '{self._model_info.id}'"
             ) from e
-
-        carry = b""
-        try:
-            async for chunk in response.aiter_bytes():
-                data = carry + bytes(chunk)
-                if len(data) % 2:
-                    carry = data[-1:]
-                    data = data[:-1]
-                else:
-                    carry = b""
-
-                if data:
-                    yield TtsResult(
-                        audio=np.frombuffer(data, dtype="<i2").copy(),
-                        sample_rate=SAMPLE_RATE,
-                        bytes_per_sample=2,
-                        channels=1,
-                    )
-        except Exception as e:
-            raise RuntimeError(f"Failed to stream audio for model '{self._model_info.id}'") from e
