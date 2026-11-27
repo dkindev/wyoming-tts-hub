@@ -8,7 +8,9 @@ TTS Engine speaks to.
 import struct
 import unittest.mock
 
+import httpx
 import pytest
+from openai import APIError
 
 from src.config import Settings, config_to_predefined_data
 from src.tts.data_storage import InMemoryDataStorage
@@ -381,34 +383,50 @@ class TestProviderBoundary:
         assert clients[1].closed is False
         assert b"".join(result.audio.tobytes() for result in results) == struct.pack("<h", 9)
 
-    async def test_a_provider_request_failure_names_the_local_model(self, monkeypatch, provider):
-        """An upstream error is reported against the Model Info the client asked for."""
+    async def test_a_provider_api_error_reports_its_message_and_the_local_model_info(
+        self, monkeypatch, provider
+    ):
+        """An upstream API error keeps the provider service's message, attributed locally."""
         client, constructor = provider
-        client.audio.speech.with_streaming_response.create.side_effect = RuntimeError(
-            "provider unavailable"
+        provider_message = "provider rejected the request: quota exceeded"
+        client.audio.speech.with_streaming_response.create.side_effect = APIError(
+            provider_message,
+            request=httpx.Request("POST", f"{BASE_URL}/audio/speech"),
+            body=None,
         )
         engine = build_engine(monkeypatch, constructor)
 
-        with pytest.raises(RuntimeError, match=MODEL_ID):
+        with pytest.raises(RuntimeError) as exc_info:
             [
                 result
                 async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)
             ]
 
-    async def test_a_provider_stream_failure_names_the_local_model(self, monkeypatch, provider):
-        """An error part-way through a stream is attributed to the local model too."""
+        message = str(exc_info.value)
+        assert provider_message in message
+        assert MODEL_ID in message
+
+    async def test_a_stream_failure_reports_the_local_model_info_without_provider_detail(
+        self, monkeypatch, provider
+    ):
+        """A failure part-way through the stream names the Model Info, without upstream detail."""
         client, constructor = provider
+        stream_message = "connection dropped mid-stream"
 
         async def failing_stream():
             yield struct.pack("<h", 1)
-            raise RuntimeError("stream interrupted")
+            raise RuntimeError(stream_message)
 
         context = provider_stream(client)
         context.response.iter_bytes.return_value = failing_stream()
         engine = build_engine(monkeypatch, constructor)
 
-        with pytest.raises(RuntimeError, match=MODEL_ID):
-            [
-                result
-                async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)
-            ]
+        results = []
+        with pytest.raises(RuntimeError) as exc_info:
+            async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT):
+                results.append(result)
+
+        assert len(results) == 1
+        message = str(exc_info.value)
+        assert MODEL_ID in message
+        assert stream_message not in message
