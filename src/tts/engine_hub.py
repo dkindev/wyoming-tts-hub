@@ -254,7 +254,9 @@ class TtsEngineHub:
                     sentence, context.voice, context.text_format, context.language
                 ):
                     await chunks_queue.put(chunk)
-                    logger.debug("Chunk inferenced. Text: {chunk_text}", chunk_text=sentence)
+                    logger.debug(
+                        "Chunk inferenced. Size: {chunk_size}", chunk_size=chunk.audio.size
+                    )
         except asyncio.CancelledError:
             raise
         except Exception as e:
