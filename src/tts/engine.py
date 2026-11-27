@@ -65,19 +65,10 @@ class TtsEngine(ABC):
     async def close(self) -> None:
         async with self._lock:
             self._loaded = False
-            self._release_resources()
-            await self._release_client()
+            await self._cleanup()
 
-    def _release_resources(self) -> None:
-        """Release this TTS Engine's synchronous resources, if it holds any."""
-        return
-
-    async def _release_client(self) -> None:
-        """Release this TTS Engine's connection-owning client, if it holds one.
-
-        Subclasses that own a client implement this hook instead of overriding
-        `close`, so every teardown goes through the base class's lock and cold state.
-        """
+    async def _cleanup(self) -> None:
+        """Release this TTS Engine's resources, if it holds any."""
         return
 
     @abstractmethod

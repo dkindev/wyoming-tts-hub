@@ -443,10 +443,10 @@ class Qwen3TtsEngine(TorchTtsEngine):
         samples = np.clip(samples, -1.0, 1.0)
         return (samples * 32767.0).astype(np.int16)
 
-    def _release_resources(self) -> None:
+    async def _cleanup(self) -> None:
         self._loaded_model = None
         self._checkpoint_family = None
         self._checkpoint_size = None
         self._instructionless_voices_warned.clear()
         self._voice_prompt_cache.clear()
-        super()._release_resources()
+        await super()._cleanup()

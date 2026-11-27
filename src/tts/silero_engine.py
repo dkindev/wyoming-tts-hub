@@ -63,11 +63,11 @@ class SileroTtsEngine(TorchTtsEngine):
             channels=1,
         )
 
-    def _release_resources(self) -> None:
+    async def _cleanup(self) -> None:
         # Clearing the reference (rather than deleting the attribute) keeps a second
         # close harmless, so the engine can warm again after teardown.
         self._loaded_model = None
-        super()._release_resources()
+        await super()._cleanup()
 
     async def _warmup_on_device(
         self, device: torch.device, voices: list[Voice] | None = None

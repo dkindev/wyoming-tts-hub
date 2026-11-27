@@ -37,12 +37,14 @@ class OpenAiTtsEngine(TtsEngine):
         self._client = self._client_factory(base_url=self._base_url, api_key=self._api_key)
         return True
 
-    async def _release_client(self) -> None:
+    async def _cleanup(self) -> None:
         # The SDK client owns an async connection, so it is released through the base
         # class's client hook rather than its synchronous resource hook.
         client, self._client = self._client, None
         if client is not None:
             await client.close()
+
+        await super()._cleanup()
 
     async def _synthesize_pcm(
         self,

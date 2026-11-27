@@ -47,7 +47,7 @@ class ResourceHoldingEngine(FakeTtsEngine):
     """A TTS Engine holding both a synchronous resource and a connection-owning client.
 
     Its inherited `close` is the only teardown path; the test observes what that path
-    released through the state left behind, not through calls to the release hooks.
+    released through the state left behind, not through calls to the cleanup hook.
     """
 
     def __init__(self, model_info):
@@ -55,11 +55,10 @@ class ResourceHoldingEngine(FakeTtsEngine):
         self.resource: object | None = object()
         self.client: object | None = object()
 
-    def _release_resources(self) -> None:
+    async def _cleanup(self) -> None:
         self.resource = None
-
-    async def _release_client(self) -> None:
         self.client = None
+        await super()._cleanup()
 
     async def _warmup(self, voices=None) -> bool:
         loaded = await super()._warmup(voices)
@@ -83,8 +82,9 @@ class BlockingWarmupEngine(FakeTtsEngine):
         self.order.append("warmup")
         return True
 
-    def _release_resources(self) -> None:
+    async def _cleanup(self) -> None:
         self.order.append("teardown")
+        await super()._cleanup()
 
 
 class TestTeardown:
@@ -104,7 +104,7 @@ class TestTeardown:
         assert engine.order == ["warmup", "teardown"]
 
     async def test_closing_releases_both_the_resources_and_the_client(self):
-        """One teardown path frees both kinds of state an Engine can hold."""
+        """One unified cleanup hook frees both kinds of state an Engine can hold."""
         engine = ResourceHoldingEngine(make_model_info(id=MODEL_ID))
 
         await engine.close()
