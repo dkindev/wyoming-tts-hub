@@ -192,7 +192,9 @@ def validate_proxy_config(settings: Settings) -> None:
 
 async def main():
     settings = get_settings()
-    logger.debug(settings)
+
+    if settings.env_type == "development":
+        logger.debug(settings)
 
     validate_proxy_config(settings)
     setup_backend(settings)
