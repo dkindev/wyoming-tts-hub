@@ -146,18 +146,38 @@ async def byte_chunks(*chunks: bytes):
         yield chunk
 
 
-def provider_response(*chunks: bytes):
-    """The SDK's binary response, whose bytes are read through `aiter_bytes()`."""
-    response = unittest.mock.MagicMock()
-    response.aiter_bytes = unittest.mock.MagicMock(return_value=byte_chunks(*chunks))
-    return response
+class StreamingResponse:
+    """The provider's binary response, whose bytes are read through `iter_bytes()`."""
+
+    def __init__(self, *chunks: bytes):
+        self.iter_bytes = unittest.mock.MagicMock(return_value=byte_chunks(*chunks))
+
+
+class ResponseContext:
+    """The async context manager returned by `with_streaming_response.create()`."""
+
+    def __init__(self, *chunks: bytes):
+        self.response = StreamingResponse(*chunks)
+
+    async def __aenter__(self) -> StreamingResponse:
+        return self.response
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+
+def provider_stream(client, *chunks: bytes) -> ResponseContext:
+    """Make the provider client stream the given chunks through its response context."""
+    context = ResponseContext(*chunks)
+    client.audio.speech.with_streaming_response.create.return_value = context
+    return context
 
 
 @pytest.fixture
 def provider():
     """A mocked provider client and the constructor handed to the engine."""
     client = unittest.mock.MagicMock()
-    client.audio.speech.create = unittest.mock.AsyncMock()
+    client.audio.speech.with_streaming_response.create = unittest.mock.MagicMock()
     client.close = unittest.mock.AsyncMock()
     constructor = unittest.mock.MagicMock(return_value=client)
     return client, constructor
@@ -173,7 +193,7 @@ class ProviderConnection:
     def __init__(self, sample: bytes):
         self.closed = False
         self.audio = unittest.mock.MagicMock()
-        self.audio.speech.create = unittest.mock.AsyncMock(return_value=provider_response(sample))
+        provider_stream(self, sample)
 
     async def close(self) -> None:
         if self.closed:
@@ -207,7 +227,7 @@ def proxy_voice(*, instruct: str | None = None):
     """The Voice a Proxy Model Info speaks with, mapping to the provider's `alloy`."""
     return make_voice(
         voice_id=f"{MODEL_ID}-alloy",
-        name="alloy",
+        name="Local Alloy",
         speaker="alloy",
         model=MODEL_ID,
         instruct=instruct,
@@ -229,7 +249,7 @@ class TestClientConstructorSeam:
         await engine.warmup()
 
         constructor.assert_called_once_with(base_url=BASE_URL, api_key="sk-provider-key")
-        client.audio.speech.create.assert_not_awaited()
+        client.audio.speech.with_streaming_response.create.assert_not_called()
 
     async def test_an_engine_without_an_injected_constructor_still_warms_up(self, monkeypatch):
         """Omitting the seam leaves a usable provider client in place."""
@@ -250,20 +270,20 @@ class TestProviderBoundary:
         await engine.warmup()
 
         constructor.assert_called_once_with(base_url=BASE_URL, api_key="sk-provider-key")
-        client.audio.speech.create.assert_not_awaited()
+        client.audio.speech.with_streaming_response.create.assert_not_called()
 
     async def test_synthesis_maps_the_model_voice_sentence_and_pcm_format(
         self, monkeypatch, provider
     ):
         """Every sentence is sent to the provider with the local Voice's mapping."""
         client, constructor = provider
-        client.audio.speech.create.return_value = provider_response()
+        provider_stream(client)
         engine = build_engine(monkeypatch, constructor)
         voice = proxy_voice(instruct="Speak slowly and calmly.")
 
         [result async for result in engine.synthesize_pcm("Hello there.", voice, TextFormat.TEXT)]
 
-        request = client.audio.speech.create.await_args.kwargs
+        request = client.audio.speech.with_streaming_response.create.call_args.kwargs
         assert request["model"] == UPSTREAM_ID
         assert request["voice"] == "alloy"
         assert request["input"] == "Hello there."
@@ -275,26 +295,27 @@ class TestProviderBoundary:
     ):
         """An absent or blank instruct is not forwarded as an empty instruction."""
         client, constructor = provider
-        client.audio.speech.create.return_value = provider_response()
+        provider_stream(client)
         engine = build_engine(monkeypatch, constructor)
 
         [result async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)]
 
-        assert "instructions" not in client.audio.speech.create.await_args.kwargs
+        assert (
+            "instructions"
+            not in client.audio.speech.with_streaming_response.create.call_args.kwargs
+        )
 
     async def test_streamed_audio_is_reported_as_24k_16bit_mono(self, monkeypatch, provider):
         """The provider's PCM is handed to the Hub with the format it actually has."""
         client, constructor = provider
         samples = struct.pack("<5h", 10, -20, 30, -40, 50)
-        response = provider_response(samples[:4], samples[4:])
-        client.audio.speech.create.return_value = response
+        provider_stream(client, samples[:4], samples[4:])
         engine = build_engine(monkeypatch, constructor)
 
         results = [
             result async for result in engine.synthesize_pcm("Hi.", proxy_voice(), TextFormat.TEXT)
         ]
 
-        response.aiter_bytes.assert_called_once()
         assert len(results) == 2
         assert all(
             (result.sample_rate, result.bytes_per_sample, result.channels) == (24000, 2, 1)
@@ -306,7 +327,7 @@ class TestProviderBoundary:
         """A chunk boundary may fall inside a sample; the two halves still make one."""
         client, constructor = provider
         samples = struct.pack("<3h", 100, 200, 300)
-        client.audio.speech.create.return_value = provider_response(samples[:3], samples[3:])
+        provider_stream(client, samples[:3], samples[3:])
         engine = build_engine(monkeypatch, constructor)
 
         results = [
@@ -320,7 +341,7 @@ class TestProviderBoundary:
         """A stray byte at the end of a stream is dropped, not emitted as a sample."""
         client, constructor = provider
         sample = struct.pack("<h", 42)
-        client.audio.speech.create.return_value = provider_response(sample + b"\x7f")
+        provider_stream(client, sample + b"\x7f")
         engine = build_engine(monkeypatch, constructor)
 
         results = [
@@ -363,7 +384,9 @@ class TestProviderBoundary:
     async def test_a_provider_request_failure_names_the_local_model(self, monkeypatch, provider):
         """An upstream error is reported against the Model Info the client asked for."""
         client, constructor = provider
-        client.audio.speech.create.side_effect = RuntimeError("provider unavailable")
+        client.audio.speech.with_streaming_response.create.side_effect = RuntimeError(
+            "provider unavailable"
+        )
         engine = build_engine(monkeypatch, constructor)
 
         with pytest.raises(RuntimeError, match=MODEL_ID):
@@ -380,9 +403,8 @@ class TestProviderBoundary:
             yield struct.pack("<h", 1)
             raise RuntimeError("stream interrupted")
 
-        response = provider_response()
-        response.aiter_bytes.return_value = failing_stream()
-        client.audio.speech.create.return_value = response
+        context = provider_stream(client)
+        context.response.iter_bytes.return_value = failing_stream()
         engine = build_engine(monkeypatch, constructor)
 
         with pytest.raises(RuntimeError, match=MODEL_ID):
