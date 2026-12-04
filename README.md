@@ -144,7 +144,7 @@ Each key under `models:` (e.g. `silero_ru`) is the model's id, and names a **Mod
 | `language_auto_detected` | No | `false` | `true` when it may be asked to synthesize without a language |
 | `hash_prefix` | No | — | SHA-256 prefix checked against the downloaded Silero model files |
 | `revision` | No | — | Upstream commit or tag to fetch a Qwen3-TTS checkpoint at. Omit to follow upstream |
-| `upstream_id` | No | the model's id | Artifact to fetch when it differs from the id clients use |
+| `upstream_id` | No | the model's id | Fetched artifact or provider model when it differs from the id clients use |
 | `voices` | No | none | The voices this model speaks with |
 
 A Model Info is served when its `enabled` field is true, which is the default.
@@ -157,10 +157,12 @@ fresh boot. Set `enabled: true` when you want to serve it.
 Only an enabled Model Info can be warmed.
 
 An **Upstream Id** is the name a Model Info uses outside this server when it
-differs from the id clients use. It is `upstream_id` when that names an artifact,
-and otherwise falls back to the Model Info's local `id`; an absent, null, empty, or
-whitespace-only `upstream_id` all mean the same fallback. The local `id` remains
-the identity clients, `enabled`, `warmup`, logs, and operator-facing errors use.
+differs from the id clients use. It is `upstream_id` when that names an artifact
+or provider model, and otherwise falls back to the Model Info's local `id`; an
+absent, null, empty, or whitespace-only `upstream_id` all mean the same
+fallback. `upstream_id` in configuration is optional, but the resulting Model
+Info always carries a concrete **Upstream Id**. The local `id` remains the
+identity clients, `enabled`, `warmup`, logs, and operator-facing errors use.
 For a Proxy Model Info it names the provider's logical model — `tts-1-hd`, for
 example — sent as the model of each synthesis request rather than fetched.
 

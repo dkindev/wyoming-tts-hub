@@ -40,11 +40,11 @@ without one, and whether it accepts SSML.
 _Avoid_: Neural network, PyTorch model
 
 **Upstream Id**:
-The name a **Model Info** uses outside this server when it differs from the local
-id: the artifact it fetches from its **TTS Engine**'s source, or the provider
-model a **Proxy** delegates to. It may differ from the local id, and an absent
-Upstream Id means the local id is used; clients address the **Model Info** by
-that local id.
+A **Model Info** always carries a concrete Upstream Id; the name it uses outside
+this server when it differs from its local id (fetched artifact or provider
+model a **Proxy** delegates to). An omitted or blank `upstream_id` in
+configuration means the local id is used; clients address the **Model Info** by
+its local id.
 _Avoid_: model id, remote id (when meaning the local identity)
 
 **Enabled Model Info**:
