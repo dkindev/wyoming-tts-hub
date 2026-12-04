@@ -20,6 +20,8 @@ VOICE_ID = "v5_6_ru-aidar"
 FAST_CLEANER_INTERVAL_SECONDS = 0.01
 # A test waiting for the background cleaner must allow more than one poll.
 CLEANER_TIMEOUT_SECONDS = 2.0
+# A cadence long enough that the cleaner cannot reap an engine during a test.
+HOLD_CLEANER_INTERVAL_SECONDS = 3600.0
 
 
 async def wait_until(predicate, timeout=CLEANER_TIMEOUT_SECONDS, interval=0.01):
@@ -458,7 +460,7 @@ class TestConcurrency:
 
 class TestEviction:
     async def test_evicted_engine_is_closed_exactly_once(self):
-        """Evicting a cached engine closes it once, and shutdown does not close it again."""
+        """An engine evicted from the model cache closes once; shutdown does not close it again."""
         evicted = make_engine("evicted")
         kept = make_engine("kept")
         manager, _, _ = make_manager(
@@ -500,7 +502,7 @@ class TestEviction:
 
         assert await wait_until(lambda: recent.close_count == 1)
 
-        # Before shutdown, only the least recently used engine has been torn down.
+        # Before shutdown, the cleaner has torn down only the least recently used engine.
         assert idle.close_count == 0
         assert recent.close_count == 1
 
@@ -553,22 +555,29 @@ class TestEviction:
 
 
 class TestQueuedAcquire:
-    """A request already queued on the per-Model limit holds the cached engine meanwhile.
+    """A request queued on the per-Model limit keeps its engine open until it runs.
 
-    Taking the reference only after the wait would let eviction tear the cached entry
-    down underneath a queued waiter, stripping the engine and the very semaphore
-    the waiter is blocked on.
+    Evicting the model meanwhile must defer teardown of the engine the queued
+    request is waiting on, rather than stripping it before the request completes.
     """
 
-    async def test_queued_acquire_defers_eviction_of_the_cached_engine(self):
-        """A request waiting for the per-Model limit keeps its cached engine from being closed."""
+    async def test_queued_acquire_keeps_its_engine_open_until_the_request_completes(self):
+        """A queued request survives cleaner passes, completes after release, then closes once."""
         release = asyncio.Event()
         held = make_engine("held", hold=release)
+        other = make_engine("other")
+        probe = make_engine("probe")
         manager, _, _ = make_manager(
-            models=[make_model_info(id="held"), make_model_info(id="other")],
-            engines={"held": held},
+            models=[
+                make_model_info(id="held"),
+                make_model_info(id="other"),
+                make_model_info(id="probe"),
+                make_model_info(id="second_probe"),
+            ],
+            engines={"held": held, "other": other, "probe": probe},
             cache_capacity=1,
             max_concurrent_sentences_per_model=1,
+            cleaner_interval_seconds=FAST_CLEANER_INTERVAL_SECONDS,
         )
         voice = make_voice_for("held")
 
@@ -585,38 +594,41 @@ class TestQueuedAcquire:
             await asyncio.sleep(0)
         assert not waiter.done(), "the queued request should be waiting on the limit"
 
-        # The holder finishes and releases the limit. The waiter is woken but has not
-        # resumed, so it still holds the reference it took before waiting.
-        release.set()
-        await request
+        # Release the holder's reference while its synthesis still holds the limit.
+        # The queued request is now the only reason "held" must stay alive.
         await holder.__aexit__(None, None, None)
 
-        # Evicting "held" in that window must be deferred, and the cleaner must not
-        # strip the engine or the semaphore the waiter is blocked on.
-        cached = manager._cache.get("held")
-        assert cached is not None
-        manager._handle_cache_eviction([("held", cached)])
-        await manager._clear_engines(manager._dead_pool.copy())
-        manager._dead_pool.clear()
+        # Loading further models evicts "held", but its queued request still needs it.
+        # Each new model evicts the previous one outright, so waiting for both to close
+        # proves more than one cleaner pass ran while "held" was queued.
+        await synthesize_via(manager, model_id="other")
+        await synthesize_via(manager, model_id="probe")
+        await synthesize_via(manager, model_id="second_probe")
+        assert await wait_until(lambda: other.close_count == 1 and probe.close_count == 1)
+        assert held.close_count == 0, "a queued request must keep its engine open"
 
-        assert held.close_count == 0, "a queued request must defer eviction"
-
+        # Releasing the limit lets the queued request finish; only then may the engine
+        # be torn down.
+        release.set()
+        await request
         await asyncio.wait_for(waiter, timeout=CLEANER_TIMEOUT_SECONDS)
+
+        assert await wait_until(lambda: held.close_count == 1)
         await manager.close()
+
+        assert held.close_count == 1
 
 
 class TestCancelledAcquire:
-    """A cancelled acquire must leave the cached engine as free as it was before the request.
+    """A cancelled request must leave its engine as free as it was before the request.
 
-    The Engine Context takes the cached engine's reference before awaiting the per-Model
-    concurrency limit, so a caller cancelled during that wait must give the
-    reference back: __aexit__ never runs for a body that was never entered. The
-    cached engine then stays free, eviction is not deferred, and the engine is closed on
-    schedule.
+    The request holds the engine while it waits on the per-Model limit, so cancelling
+    it must release that hold: the engine then stays evictable and the cleaner closes
+    it on schedule rather than shutdown closing it later.
     """
 
-    async def test_cancelled_acquire_leaves_the_cached_engine_evictable(self):
-        """Cancelling a request blocked on the per-Model limit does not pin the cached engine."""
+    async def test_cancelled_acquire_leaves_the_engine_evictable(self):
+        """Cancelling a request blocked on the per-Model limit does not pin its engine."""
         release = asyncio.Event()
         evictable = make_engine("evictable", hold=release)
         manager, _, _ = make_manager(
@@ -635,8 +647,8 @@ class TestCancelledAcquire:
             assert await wait_until(lambda: evictable.active_syntheses == 1, timeout=5.0)
 
             # A second request for the same model id waits for the concurrency limit.
-            # The engine is cached and the limit is taken, so the only await left on
-            # this path is the semaphore: yielding a few times puts the task there.
+            # The engine is already loaded and the limit is taken, so yielding a few
+            # times puts the request on the semaphore.
             waiting = asyncio.create_task(synthesize_via(manager, model_id="evictable"))
             for _ in range(3):
                 await asyncio.sleep(0)
@@ -650,13 +662,70 @@ class TestCancelledAcquire:
             release.set()
             await held
 
-        # Loading another model evicts "evictable". A cancelled acquire must not be
-        # holding it, so the background cleaner closes the engine as usual.
+        # Loading another model evicts "evictable". The cancelled request must not
+        # still hold it, so the background cleaner closes the engine on schedule.
         await synthesize_via(manager, model_id="other")
         assert await wait_until(lambda: evictable.close_count == 1)
         await manager.close()
 
         assert evictable.close_count == 1, "shutdown must not close an already-closed engine"
+
+
+class TestResurrection:
+    """A model requested again before its engine is reaped reuses that engine.
+
+    An evicted engine waits either for teardown (idle, in the dead pool) or for its
+    last request to finish (in use, pending eviction). Requesting the model again
+    while it waits must take it back rather than build and warm a second engine.
+    """
+
+    async def test_dead_pool_engine_is_reused_when_the_model_is_requested_again(self):
+        """An idle engine awaiting teardown is reused, with one factory build and one warm-up."""
+        reused = make_engine("reused")
+        other = make_engine("other")
+        manager, factory, _ = make_manager(
+            models=[make_model_info(id="reused"), make_model_info(id="other")],
+            engines={"reused": reused, "other": other},
+            cache_capacity=1,
+            cleaner_interval_seconds=HOLD_CLEANER_INTERVAL_SECONDS,
+        )
+
+        await synthesize_via(manager, model_id="reused")
+        # Loading "other" evicts "reused" while it is idle. The held-back cleaner
+        # leaves it awaiting teardown.
+        await synthesize_via(manager, model_id="other")
+
+        await synthesize_via(manager, model_id="reused")
+        await manager.close()
+
+        assert factory.requested_model_ids == ["reused", "other"]
+        assert reused.warmup_count == 1
+
+    async def test_pending_eviction_engine_is_reused_when_the_model_is_requested_again(self):
+        """An in-use engine awaiting teardown is reused, with one factory build and one warm-up."""
+        reused = make_engine("reused")
+        other = make_engine("other")
+        manager, factory, _ = make_manager(
+            models=[make_model_info(id="reused"), make_model_info(id="other")],
+            engines={"reused": reused, "other": other},
+            cache_capacity=1,
+            cleaner_interval_seconds=HOLD_CLEANER_INTERVAL_SECONDS,
+        )
+        voice = make_voice_for("reused")
+
+        async with await manager.get_context("reused"):
+            # Loading "other" evicts "reused" while this request holds it, so the
+            # engine waits for teardown until the request finishes.
+            await synthesize_via(manager, model_id="other")
+
+            async with await manager.get_context("reused") as resurrected:
+                chunks = await _drain(resurrected.synthesize_pcm("hello", voice, TextFormat.TEXT))
+                assert len(chunks) > 0
+
+        await manager.close()
+
+        assert factory.requested_model_ids == ["reused", "other"]
+        assert reused.warmup_count == 1
 
 
 class TestShutdown:
