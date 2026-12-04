@@ -41,22 +41,28 @@ class TestModelInfo:
     def test_model_info_requires_engine_type(self):
         """ModelInfo.engine_type is required — constructing without it raises TypeError."""
         with pytest.raises(TypeError):
-            ModelInfo(id="test_model")
+            ModelInfo(id="test_model", upstream_id="test_model")
 
     def test_model_info_stores_engine_type(self):
         """ModelInfo stores the given engine_type."""
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO)
+        model_info = ModelInfo(
+            id="test_model", engine_type=EngineType.SILERO, upstream_id="test_model"
+        )
         assert model_info.engine_type is EngineType.SILERO
 
     def test_model_info_accepts_any_engine_type(self):
         """ModelInfo accepts each EngineType member."""
         for engine_type in EngineType:
-            model_info = ModelInfo(id="test_model", engine_type=engine_type)
+            model_info = ModelInfo(
+                id="test_model", engine_type=engine_type, upstream_id="test_model"
+            )
             assert model_info.engine_type is engine_type
 
     def test_model_info_backend_type_defaults_to_torch(self):
         """A Model Info that declares no backend runs on torch, as shipped models do."""
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO)
+        model_info = ModelInfo(
+            id="test_model", engine_type=EngineType.SILERO, upstream_id="test_model"
+        )
         assert model_info.backend_type is BackendType.TORCH
 
     def test_model_info_backend_type_can_be_openai(self):
@@ -64,69 +70,105 @@ class TestModelInfo:
         model_info = ModelInfo(
             id="test_model",
             engine_type=EngineType.SILERO,
+            upstream_id="test_model",
             backend_type=BackendType.OPENAI,
         )
         assert model_info.backend_type is BackendType.OPENAI
 
     def test_model_info_ssml_supported_defaults_to_false(self):
         """ModelInfo.ssml_supported defaults to False."""
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO)
+        model_info = ModelInfo(
+            id="test_model", engine_type=EngineType.SILERO, upstream_id="test_model"
+        )
         assert model_info.ssml_supported is False
 
     def test_model_info_ssml_supported_can_be_set_to_true(self):
         """ModelInfo(ssml_supported=True) sets ssml_supported to True."""
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO, ssml_supported=True)
+        model_info = ModelInfo(
+            id="test_model",
+            engine_type=EngineType.SILERO,
+            ssml_supported=True,
+            upstream_id="test_model",
+        )
         assert model_info.ssml_supported is True
 
     def test_model_info_language_auto_detected_defaults_to_false(self):
         """ModelInfo.language_auto_detected defaults to False."""
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO)
+        model_info = ModelInfo(
+            id="test_model", engine_type=EngineType.SILERO, upstream_id="test_model"
+        )
         assert model_info.language_auto_detected is False
 
     def test_model_info_language_auto_detected_can_be_set_to_true(self):
         """ModelInfo(language_auto_detected=True) sets language_auto_detected to True."""
         model_info = ModelInfo(
-            id="test_model", engine_type=EngineType.SILERO, language_auto_detected=True
+            id="test_model",
+            engine_type=EngineType.SILERO,
+            language_auto_detected=True,
+            upstream_id="test_model",
         )
         assert model_info.language_auto_detected is True
 
     def test_model_info_languages_defaults_to_empty_tuple(self):
         """ModelInfo.languages defaults to an empty tuple."""
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO)
+        model_info = ModelInfo(
+            id="test_model", engine_type=EngineType.SILERO, upstream_id="test_model"
+        )
         assert model_info.languages == ()
         assert isinstance(model_info.languages, tuple)
 
     def test_model_info_languages_stores_declared_languages(self):
         """ModelInfo stores the declared Languages as a tuple."""
         languages = ("ru", "en")
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO, languages=languages)
+        model_info = ModelInfo(
+            id="test_model",
+            engine_type=EngineType.SILERO,
+            languages=languages,
+            upstream_id="test_model",
+        )
         assert model_info.languages == languages
         assert isinstance(model_info.languages, tuple)
 
     def test_model_info_does_not_normalize_languages(self):
         """ModelInfo keeps what a caller gives it; normalizing is the caller's job."""
         languages = ["ru", "en"]
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO, languages=languages)
+        model_info = ModelInfo(
+            id="test_model",
+            engine_type=EngineType.SILERO,
+            languages=languages,
+            upstream_id="test_model",
+        )
         assert model_info.languages is languages
 
     def test_model_info_warmup_defaults_to_false(self):
         """ModelInfo.warmup defaults to False."""
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO)
+        model_info = ModelInfo(
+            id="test_model", engine_type=EngineType.SILERO, upstream_id="test_model"
+        )
         assert model_info.warmup is False
 
     def test_model_info_warmup_can_be_set_to_true(self):
         """ModelInfo(warmup=True) sets warmup to True."""
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO, warmup=True)
+        model_info = ModelInfo(
+            id="test_model", engine_type=EngineType.SILERO, warmup=True, upstream_id="test_model"
+        )
         assert model_info.warmup is True
 
     def test_model_info_hash_prefix_defaults_to_none(self):
         """ModelInfo.hash_prefix defaults to None."""
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO)
+        model_info = ModelInfo(
+            id="test_model", engine_type=EngineType.SILERO, upstream_id="test_model"
+        )
         assert model_info.hash_prefix is None
 
     def test_model_info_hash_prefix_can_be_set(self):
         """ModelInfo(hash_prefix=...) stores the value."""
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO, hash_prefix="a1b2c3")
+        model_info = ModelInfo(
+            id="test_model",
+            engine_type=EngineType.SILERO,
+            hash_prefix="a1b2c3",
+            upstream_id="test_model",
+        )
         assert model_info.hash_prefix == "a1b2c3"
 
     def test_model_info_upstream_id_defaults_to_none(self):
@@ -151,7 +193,9 @@ class TestModelInfo:
 
     def test_model_info_revision_defaults_to_none(self):
         """ModelInfo.revision defaults to None."""
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO)
+        model_info = ModelInfo(
+            id="test_model", engine_type=EngineType.SILERO, upstream_id="test_model"
+        )
         assert model_info.revision is None
 
     def test_model_info_revision_can_be_set(self):
@@ -159,6 +203,7 @@ class TestModelInfo:
         model_info = ModelInfo(
             id="test_model",
             engine_type=EngineType.QWEN3,
+            upstream_id="test_model",
             revision="0123456789abcdef",
             hash_prefix="a1b2c3",
         )
@@ -171,7 +216,9 @@ class TestModelInfo:
 
     def test_model_info_is_frozen(self):
         """ModelInfo dataclass is immutable (frozen)."""
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO)
+        model_info = ModelInfo(
+            id="test_model", engine_type=EngineType.SILERO, upstream_id="test_model"
+        )
         with pytest.raises(FrozenInstanceError):
             model_info.engine_type = EngineType.QWEN3
 
@@ -218,6 +265,25 @@ class TestOldModelNamesAreGone:
             warmup=True,
             backend_type=BackendType.OPENAI,
         )
+
+
+class TestMakeModelInfoUpstreamId:
+    """The make_model_info helper supplies a non-blank Upstream Id."""
+
+    def test_an_absent_upstream_id_maps_to_the_local_id(self):
+        """make_model_info(upstream_id=None) uses the id as the Upstream Id."""
+        assert helpers.make_model_info(id="v3_en").upstream_id == "v3_en"
+
+    def test_an_explicit_upstream_id_passes_through(self):
+        """A declared Upstream Id is carried onto the Model Info unchanged."""
+        model_info = helpers.make_model_info(id="v3_en", upstream_id="owner/upstream-model")
+
+        assert model_info.upstream_id == "owner/upstream-model"
+
+    @pytest.mark.parametrize("blank", [None, ""])
+    def test_a_blank_upstream_id_is_not_forwarded(self, blank):
+        """A missing or empty upstream_id is not forwarded; the local id is used."""
+        assert helpers.make_model_info(id="v3_en", upstream_id=blank).upstream_id == "v3_en"
 
 
 class TestResolveUpstreamId:
@@ -401,7 +467,7 @@ class TestPredefinedData:
 
     def test_predefined_data_has_a_tuple_of_models_and_voices(self):
         """PredefinedData holds an immutable snapshot of its Models and Voices."""
-        models = (ModelInfo(id="v3_en", engine_type=EngineType.SILERO),)
+        models = (ModelInfo(id="v3_en", engine_type=EngineType.SILERO, upstream_id="v3_en"),)
         voices = (
             Voice(
                 id="en_US-v3_en-en_0",
@@ -441,7 +507,10 @@ class TestPredefinedData:
 
 
 CLOSED_VALUE_OBJECTS = [
-    pytest.param(ModelInfo(id="v5_6_ru", engine_type=EngineType.SILERO), id="ModelInfo"),
+    pytest.param(
+        ModelInfo(id="v5_6_ru", engine_type=EngineType.SILERO, upstream_id="v5_6_ru"),
+        id="ModelInfo",
+    ),
     pytest.param(
         Voice(id="v5_6_ru-aidar", name="aidar", speaker="aidar", model_id="v5_6_ru"),
         id="Voice",

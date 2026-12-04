@@ -141,7 +141,7 @@ def make_model_info(
     return ModelInfo(
         id=id,
         engine_type=engine_type,
-        upstream_id=upstream_id,
+        upstream_id=upstream_id or id,
         languages=languages if languages is not None else (),
         language_auto_detected=language_auto_detected,
         ssml_supported=ssml_supported,

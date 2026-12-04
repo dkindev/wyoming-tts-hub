@@ -65,7 +65,7 @@ def make_engine(tmp_path, *, model_id=MODEL_ID, upstream_id=None, revision=None,
     model_info = ModelInfo(
         id=model_id,
         engine_type=EngineType.QWEN3,
-        upstream_id=upstream_id,
+        upstream_id=upstream_id or model_id,
         languages=("en",),
         revision=revision,
     )
