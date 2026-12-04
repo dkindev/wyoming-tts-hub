@@ -15,7 +15,6 @@ from src.tts.models import (
     TtsResult,
     Voice,
     VoiceNormalization,
-    resolve_upstream_id,
 )
 from tests import helpers
 
@@ -171,16 +170,16 @@ class TestModelInfo:
         )
         assert model_info.hash_prefix == "a1b2c3"
 
-    def test_model_info_upstream_id_defaults_to_none(self):
-        """ModelInfo.upstream_id defaults to None, meaning the id is used upstream."""
-        model_info = ModelInfo(id="test_model", engine_type=EngineType.SILERO)
-        assert model_info.upstream_id is None
+    def test_model_info_requires_upstream_id(self):
+        """ModelInfo.upstream_id is required — constructing without it raises TypeError."""
+        with pytest.raises(TypeError):
+            ModelInfo(id="test_model", engine_type=EngineType.SILERO)
 
-    def test_model_info_keeps_its_existing_positional_field_order(self):
-        """A third positional argument still means ssml_supported, not upstream_id."""
-        model_info = ModelInfo("test_model", EngineType.SILERO, True)
+    def test_model_info_takes_upstream_id_as_the_third_positional_argument(self):
+        """A third positional argument means upstream_id, ahead of any defaulted field."""
+        model_info = ModelInfo("test_model", EngineType.SILERO, "upstream-model", True)
+        assert model_info.upstream_id == "upstream-model"
         assert model_info.ssml_supported is True
-        assert model_info.upstream_id is None
 
     def test_model_info_upstream_id_can_be_set(self):
         """ModelInfo(upstream_id=...) stores the different upstream artifact name."""
@@ -279,47 +278,6 @@ class TestMakeModelInfoUpstreamId:
         model_info = helpers.make_model_info(id="v3_en", upstream_id="owner/upstream-model")
 
         assert model_info.upstream_id == "owner/upstream-model"
-
-    @pytest.mark.parametrize("blank", [None, ""])
-    def test_a_blank_upstream_id_is_not_forwarded(self, blank):
-        """A missing or empty upstream_id is not forwarded; the local id is used."""
-        assert helpers.make_model_info(id="v3_en", upstream_id=blank).upstream_id == "v3_en"
-
-
-class TestResolveUpstreamId:
-    """The Upstream Id rule is stated once, on the Model Info domain value."""
-
-    def test_an_absent_upstream_id_resolves_to_the_local_id(self):
-        """With no Upstream Id declared, clients and sources use the local id."""
-        model_info = ModelInfo(id="local", engine_type=EngineType.SILERO)
-
-        assert resolve_upstream_id(model_info) == "local"
-
-    @pytest.mark.parametrize("declared", ["", "   ", "\t\n"])
-    def test_a_blank_upstream_id_resolves_to_the_local_id(self, declared):
-        """An empty or whitespace-only declaration is no declaration at all."""
-        model_info = ModelInfo(id="local", engine_type=EngineType.SILERO, upstream_id=declared)
-
-        assert resolve_upstream_id(model_info) == "local"
-
-    def test_a_declared_upstream_id_names_the_local_artifact(self):
-        """A local model keeps the artifact name it declares, not its local id."""
-        model_info = ModelInfo(
-            id="local", engine_type=EngineType.QWEN3, upstream_id="owner/upstream-model"
-        )
-
-        assert resolve_upstream_id(model_info) == "owner/upstream-model"
-
-    def test_a_declared_upstream_id_names_the_provider_model_a_proxy_delegates_to(self):
-        """The same rule resolves the provider model a Proxy asks its service for."""
-        model_info = ModelInfo(
-            id="local",
-            engine_type=EngineType.PROXY,
-            backend_type=BackendType.OPENAI,
-            upstream_id="tts-1-hd",
-        )
-
-        assert resolve_upstream_id(model_info) == "tts-1-hd"
 
 
 class TestVoice:

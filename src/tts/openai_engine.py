@@ -4,7 +4,7 @@ import numpy as np
 from openai import APIError, AsyncOpenAI
 
 from src.tts.engine import TtsEngine
-from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice, resolve_upstream_id
+from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice
 
 SAMPLE_RATE = 24000
 """The provider's speech endpoint returns 24 kHz PCM, whatever the local models use."""
@@ -63,7 +63,7 @@ class OpenAiTtsEngine(TtsEngine):
         assert client is not None
 
         request: dict[str, str] = {
-            "model": resolve_upstream_id(self._model_info),
+            "model": self._model_info.upstream_id,
             "voice": voice.speaker,
             "input": text,
             "response_format": RESPONSE_FORMAT,

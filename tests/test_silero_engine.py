@@ -398,30 +398,6 @@ class TestResolveModelSection:
         assert "my-local-en" in message
         assert "v3_en" not in message
 
-    @pytest.mark.parametrize("upstream_id", [None, "   "])
-    def test_blank_upstream_id_falls_back_to_the_local_id(self, tmp_path, upstream_id):
-        """A directly built Model Info without a usable upstream_id resolves under
-        its local id, exactly as it did before upstream_id existed."""
-        registry = """
-          en:
-            v3_en:
-              latest:
-                package: 'http://example/v3_en.pt'
-                sample_rate: [8000]
-        """
-        engine = make_engine(tmp_path, registry, {"en": ["v3_en"]})
-        model_info = ModelInfo(
-            id="v3_en",
-            engine_type=EngineType.SILERO,
-            languages=("en",),
-            upstream_id=upstream_id,
-        )
-
-        model_path, sample_rates, _, _ = engine._resolve_model_metadata(model_info)
-
-        assert model_path.endswith(os.path.join("en", "v3_en.pt"))
-        assert sample_rates == [8000]
-
     def test_resolution_uses_constructor_models_dir_not_config_object(self, tmp_path):
         """Resolution routes models_dir from the constructor — the engine has no `config`
         object and must not crash before the lookup runs."""

@@ -10,7 +10,7 @@ import yaml
 from loguru import logger
 
 from src.tts.engine import TorchTtsEngine
-from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice, resolve_upstream_id
+from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice
 
 
 class SileroTtsEngine(TorchTtsEngine):
@@ -163,7 +163,7 @@ class SileroTtsEngine(TorchTtsEngine):
         lang_dir = os.path.join(models_dir, "silero", language)
         os.makedirs(lang_dir, exist_ok=True)
 
-        upstream_id = resolve_upstream_id(model_info)
+        upstream_id = model_info.upstream_id
         model_entry = tts_models[language][upstream_id]
         latest = model_entry.get("latest", {})
         sample_rates = latest.get("sample_rate", [])
@@ -218,7 +218,7 @@ class SileroTtsEngine(TorchTtsEngine):
         falls back to scanning every section. Raises RuntimeError when no
         section owns the model.
         """
-        upstream_id = resolve_upstream_id(model_info)
+        upstream_id = model_info.upstream_id
         declared_languages = model_info.languages
 
         if len(declared_languages) == 1:

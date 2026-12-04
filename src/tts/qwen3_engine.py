@@ -12,7 +12,7 @@ from loguru import logger
 from qwen_tts import Qwen3TTSModel
 
 from src.tts.engine import TorchTtsEngine
-from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice, resolve_upstream_id
+from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice
 from src.tts.voice_prompt_cache import VoicePromptCache
 
 CHECKPOINT_DIRECTORY = "qwen3"
@@ -167,11 +167,7 @@ class Qwen3TtsEngine(TorchTtsEngine):
         directories. Path components that would escape the Models directory are
         dropped rather than followed.
         """
-        parts = [
-            part
-            for part in resolve_upstream_id(model_info).split("/")
-            if part not in ("", ".", "..")
-        ]
+        parts = [part for part in model_info.upstream_id.split("/") if part not in ("", ".", "..")]
         return os.path.join(self._models_dir, CHECKPOINT_DIRECTORY, *parts)
 
     def _download_checkpoint(self, model_info: ModelInfo, checkpoint_dir: str) -> None:
@@ -179,7 +175,7 @@ class Qwen3TtsEngine(TorchTtsEngine):
 
         try:
             snapshot_download(
-                repo_id=resolve_upstream_id(model_info),
+                repo_id=model_info.upstream_id,
                 revision=model_info.revision,
                 local_dir=checkpoint_dir,
             )

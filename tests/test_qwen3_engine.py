@@ -231,17 +231,6 @@ class TestWarmup:
         assert from_pretrained.call_args.args[0] == call["local_dir"]
         assert engine.model_info.id == local_id
 
-    async def test_blank_upstream_id_falls_back_to_the_local_id(self, tmp_path):
-        """A directly built Model Info with a blank upstream_id fetches under its id."""
-        engine = make_engine(tmp_path, upstream_id="   ")
-
-        download, from_pretrained = await warmup(engine, FakeQwenModel())
-
-        call = download.call_args.kwargs
-        assert call["repo_id"] == MODEL_ID
-        assert call["local_dir"] == os.path.join(engine._models_dir, "qwen3", MODEL_ID)
-        assert from_pretrained.call_args.args[0] == call["local_dir"]
-
     async def test_download_failure_names_the_local_id_not_the_upstream_id(self, tmp_path):
         """A failed fetch is reported against the id the operator configured."""
         local_id = "bandit"
