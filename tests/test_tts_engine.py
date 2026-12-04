@@ -47,15 +47,18 @@ class ResourceHoldingEngine(FakeTtsEngine):
     """A TTS Engine holding both a synchronous resource and a connection-owning client.
 
     Its inherited `close` is the only teardown path; the test observes what that path
-    released through the state left behind, not through calls to the cleanup hook.
+    released through the state left behind, and counts invocations of the cleanup hook
+    through `cleanup_count`.
     """
 
     def __init__(self, model_info):
         super().__init__(model_info)
         self.resource: object | None = object()
         self.client: object | None = object()
+        self.cleanup_count = 0
 
     async def _cleanup(self) -> None:
+        self.cleanup_count += 1
         self.resource = None
         self.client = None
         await super()._cleanup()
@@ -111,6 +114,16 @@ class TestTeardown:
 
         assert engine.resource is None
         assert engine.client is None
+
+    async def test_closing_a_warmed_engine_twice_invokes_cleanup_once(self):
+        """A second close on an already-closed TTS Engine does not run cleanup again."""
+        engine = ResourceHoldingEngine(make_model_info(id=MODEL_ID))
+
+        await engine.warmup()
+        await engine.close()
+        await engine.close()
+
+        assert engine.cleanup_count == 1
 
     async def test_a_closed_engine_warms_again_on_its_next_use(self):
         """Teardown does not leave a stale loaded state behind for later requests."""

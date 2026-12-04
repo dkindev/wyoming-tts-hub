@@ -17,6 +17,7 @@ class TtsEngine(ABC):
     def __init__(self, model_info: ModelInfo):
         self._model_info = model_info
         self._loaded = False
+        self._closed = False
         self._lock = asyncio.Lock()
 
     @property
@@ -58,14 +59,22 @@ class TtsEngine(ABC):
 
             try:
                 self._loaded = await self._warmup(voices)
+                self._closed = False
                 logger.debug("Model '{model}' has been warmed up.", model=self._model_info.id)
             except Exception as e:
                 raise RuntimeError(f"Failed to warm up the model '{self._model_info.id}'") from e
 
     async def close(self) -> None:
         async with self._lock:
-            self._loaded = False
-            await self._cleanup()
+            if self._closed:
+                return
+
+            self._closed = True
+
+            try:
+                await self._cleanup()
+            finally:
+                self._loaded = False
 
     async def _cleanup(self) -> None:
         """Release this TTS Engine's resources, if it holds any."""
