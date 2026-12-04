@@ -2,7 +2,6 @@ import argparse
 import os
 import re
 from collections.abc import Iterator
-from dataclasses import replace
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -27,7 +26,6 @@ from src.tts.models import (
     TextFormat,
     Voice,
     VoiceNormalization,
-    resolve_upstream_id,
 )
 
 
@@ -637,8 +635,8 @@ def _voice_normalizations(
 
 
 def _model_info_from_config(model_id: str, model: ModelConfig) -> ModelInfo:
-    """Build one Model Info, resolving its Upstream Id through the domain rule."""
-    info = ModelInfo(
+    """Build one Model Info; an absent or blank Upstream Id falls back to the local id, a declared one is trimmed."""
+    return ModelInfo(
         id=model_id,
         engine_type=model.engine_type,
         backend_type=model.backend_type,
@@ -651,14 +649,13 @@ def _model_info_from_config(model_id: str, model: ModelConfig) -> ModelInfo:
             else None
         ),
         languages=tuple(model.languages),
-        upstream_id=model.upstream_id,
+        upstream_id=(model.upstream_id or "").strip() or model_id,
         ssml_supported=model.ssml_supported,
         language_auto_detected=model.language_auto_detected,
         hash_prefix=model.hash_prefix or None,
         revision=model.revision or None,
         warmup=model.warmup,
     )
-    return replace(info, upstream_id=resolve_upstream_id(info))
 
 
 def config_to_predefined_data(

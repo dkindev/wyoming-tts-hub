@@ -116,6 +116,36 @@ models:
             "three": "three",
         }
 
+    def test_an_explicit_null_upstream_id_falls_back_to_the_local_id(self, tmp_path, monkeypatch):
+        """An explicitly null upstream id is no declaration at all."""
+        body = """
+models:
+  one:
+    engine_type: silero
+    languages: [ru]
+    upstream_id: null
+"""
+        storage = storage_from_settings(settings_from_config(tmp_path, body, monkeypatch))
+
+        assert {model.id: model.upstream_id for model in storage.get_model_infos()} == {
+            "one": "one",
+        }
+
+    def test_a_padded_upstream_id_is_trimmed(self, tmp_path, monkeypatch):
+        """Padding around a non-blank upstream id is trimmed; the name itself stands."""
+        body = """
+models:
+  one:
+    engine_type: silero
+    languages: [ru]
+    upstream_id: "  padded  "
+"""
+        storage = storage_from_settings(settings_from_config(tmp_path, body, monkeypatch))
+
+        assert {model.id: model.upstream_id for model in storage.get_model_infos()} == {
+            "one": "padded",
+        }
+
     def test_the_declared_backend_reaches_the_model_info(self, tmp_path, monkeypatch):
         """The backend a model declares travels with it into the domain data."""
         storage = storage_from_settings(
