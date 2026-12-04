@@ -143,9 +143,11 @@ class TtsEngineManager:
         max_concurrent_warmups: int = 1,
         max_voice_prompts: int = 8,
         shutdown_timeout: float = 10,
+        cleaner_interval_seconds: float = CLEANER_INTERVAL_SECONDS,
     ):
         self._closed = False
         self._shutdown_timeout = shutdown_timeout
+        self._cleaner_interval_seconds = cleaner_interval_seconds
         self._cache_capacity = cache_capacity
         self._inference_timeout = inference_timeout
         self._max_concurrent_sentences_per_model = max_concurrent_sentences_per_model
@@ -383,7 +385,7 @@ class TtsEngineManager:
     async def _cleaner_worker(self):
         while True:
             try:
-                await asyncio.sleep(CLEANER_INTERVAL_SECONDS)
+                await asyncio.sleep(self._cleaner_interval_seconds)
 
                 if self._closed:
                     break
@@ -402,7 +404,7 @@ class TtsEngineManager:
     async def _run_protected_cleanup(
         self,
         batch: list[tuple[str, CachedTtsEngine]],
-        drain_timeout: float | None,
+        drain_timeout: float | None = None,
     ) -> None:
         task = asyncio.create_task(self._clear_engines(batch, drain_timeout))
         self._active_cleanup_tasks.add(task)
@@ -439,7 +441,7 @@ class TtsEngineManager:
         self,
         model_id: str,
         cached: CachedTtsEngine,
-        drain_timeout: float | None,
+        drain_timeout: float | None = None,
     ) -> str | None:
         if drain_timeout is not None:
             if not await cached.acquire_all(drain_timeout):

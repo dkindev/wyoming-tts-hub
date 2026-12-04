@@ -3,7 +3,7 @@ import unittest.mock
 
 import pytest
 
-from src.tts.engine_manager import CLEANER_INTERVAL_SECONDS, TtsEngineManager
+from src.tts.engine_manager import TtsEngineManager
 from src.tts.models import BackendType, TextFormat, Voice
 from tests.helpers import (
     FakeDataStorage,
@@ -16,12 +16,13 @@ from tests.helpers import (
 MODEL_ID = "v5_6_ru"
 VOICE_ID = "v5_6_ru-aidar"
 
-# A test that waits for the background cleaner to drain an engine must allow more
-# than one poll of its interval.
-CLEANER_TIMEOUT_SECONDS = CLEANER_INTERVAL_SECONDS * 4
+# A cleaner cadence short enough for a test to see a pass promptly.
+FAST_CLEANER_INTERVAL_SECONDS = 0.01
+# A test waiting for the background cleaner must allow more than one poll.
+CLEANER_TIMEOUT_SECONDS = 2.0
 
 
-async def wait_until(predicate, timeout=CLEANER_TIMEOUT_SECONDS, interval=0.05):
+async def wait_until(predicate, timeout=CLEANER_TIMEOUT_SECONDS, interval=0.01):
     """Await `predicate()` becoming true, polling until `timeout` elapses."""
     deadline = asyncio.get_running_loop().time() + timeout
 
@@ -31,11 +32,6 @@ async def wait_until(predicate, timeout=CLEANER_TIMEOUT_SECONDS, interval=0.05):
         await asyncio.sleep(interval)
 
     return predicate()
-
-
-async def wait_for_cleaner_cycle():
-    """Sleep past one background-cleaner poll, so deferred work would have run."""
-    await asyncio.sleep(CLEANER_INTERVAL_SECONDS + 0.5)
 
 
 def make_manager(
@@ -48,11 +44,17 @@ def make_manager(
     max_voice_prompts=8,
     half_life_seconds=600.0,
     inference_timeout=5.0,
+    cleaner_interval_seconds=None,
 ):
     """Return a manager wired to fakes, plus the factory and storage behind it."""
     models = list(models) or [make_model_info(id=MODEL_ID, warmup=False)]
     factory = FakeEngineFactory(engines=engines)
     storage = FakeDataStorage(models=models, voices=list(voices))
+    cadence = (
+        {}
+        if cleaner_interval_seconds is None
+        else {"cleaner_interval_seconds": cleaner_interval_seconds}
+    )
 
     manager = TtsEngineManager(
         cache_half_life_seconds=half_life_seconds,
@@ -60,6 +62,7 @@ def make_manager(
         inference_timeout=inference_timeout,
         max_concurrent_sentences_per_model=max_concurrent_sentences_per_model,
         max_voice_prompts=max_voice_prompts,
+        **cadence,
         engine_factory=factory,
         data_storage=storage,
     )
@@ -454,14 +457,15 @@ class TestConcurrency:
 
 
 class TestEviction:
-    async def test_evicted_cached_engine_is_closed_exactly_once(self):
-        """Evicting the least-recently-used cached engine closes it once."""
+    async def test_evicted_engine_is_closed_exactly_once(self):
+        """Evicting a cached engine closes it once, and shutdown does not close it again."""
         evicted = make_engine("evicted")
         kept = make_engine("kept")
         manager, _, _ = make_manager(
             models=[make_model_info(id="evicted"), make_model_info(id="kept")],
             engines={"evicted": evicted, "kept": kept},
             cache_capacity=1,
+            cleaner_interval_seconds=FAST_CLEANER_INTERVAL_SECONDS,
         )
 
         await synthesize_via(manager, model_id="evicted")
@@ -472,8 +476,8 @@ class TestEviction:
 
         assert evicted.close_count == 1
 
-    async def test_least_recently_used_cached_engine_is_the_one_evicted(self):
-        """The recently-used cached engine survives eviction; the idle one is closed."""
+    async def test_least_recently_used_engine_is_the_one_evicted(self):
+        """The recently-used engine survives eviction; the idle one is closed."""
         idle = make_engine("idle")
         recent = make_engine("recent")
         newcomer = make_engine("newcomer")
@@ -485,6 +489,7 @@ class TestEviction:
             ],
             engines={"idle": idle, "recent": recent, "newcomer": newcomer},
             cache_capacity=2,
+            cleaner_interval_seconds=FAST_CLEANER_INTERVAL_SECONDS,
         )
 
         await synthesize_via(manager, model_id="idle")
@@ -495,7 +500,7 @@ class TestEviction:
 
         assert await wait_until(lambda: recent.close_count == 1)
 
-        # Before shutdown, only the least recently used cached engine has been torn down.
+        # Before shutdown, only the least recently used engine has been torn down.
         assert idle.close_count == 0
         assert recent.close_count == 1
 
@@ -503,14 +508,22 @@ class TestEviction:
 
         assert idle.close_count == 1
 
-    async def test_cached_engine_in_use_is_closed_only_after_its_request_completes(self):
-        """The cached engine held by an in-flight request is deferred, then closed once released."""
+    async def test_engine_in_use_is_closed_only_after_its_request_completes(self):
+        """An engine held by an in-flight request survives cleaner passes, then closes once."""
         release = asyncio.Event()
         held = make_engine("held", hold=release)
+        other = make_engine("other")
+        probe = make_engine("probe")
         manager, _, _ = make_manager(
-            models=[make_model_info(id="held"), make_model_info(id="other")],
-            engines={"held": held},
+            models=[
+                make_model_info(id="held"),
+                make_model_info(id="other"),
+                make_model_info(id="probe"),
+                make_model_info(id="second_probe"),
+            ],
+            engines={"held": held, "other": other, "probe": probe},
             cache_capacity=1,
+            cleaner_interval_seconds=FAST_CLEANER_INTERVAL_SECONDS,
         )
 
         voice = make_voice_for("held")
@@ -520,13 +533,15 @@ class TestEviction:
             )
             assert await wait_until(lambda: held.active_syntheses == 1, timeout=5.0)
 
-            # Loading a second model evicts "held", but the in-flight request still holds it.
+            # Loading another model evicts "held" while the request still holds it.
             await synthesize_via(manager, model_id="other")
+            # Each further model evicts the previous one outright, so closing both
+            # proves more than one cleaner pass ran while "held" was still in use.
+            await synthesize_via(manager, model_id="probe")
+            await synthesize_via(manager, model_id="second_probe")
+            assert await wait_until(lambda: other.close_count == 1 and probe.close_count == 1)
 
-            # Wait past a background-cleaner poll: eviction must be deferred, not merely
-            # pending, so "held" has to survive a full cleaner cycle while still in use.
-            await wait_for_cleaner_cycle()
-            assert held.close_count == 0
+            assert held.close_count == 0, "an in-use engine must survive cleaner passes"
 
             release.set()
             await request
@@ -609,6 +624,7 @@ class TestCancelledAcquire:
             engines={"evictable": evictable},
             cache_capacity=1,
             max_concurrent_sentences_per_model=1,
+            cleaner_interval_seconds=FAST_CLEANER_INTERVAL_SECONDS,
         )
         voice = make_voice_for("evictable")
 
@@ -637,9 +653,7 @@ class TestCancelledAcquire:
         # Loading another model evicts "evictable". A cancelled acquire must not be
         # holding it, so the background cleaner closes the engine as usual.
         await synthesize_via(manager, model_id="other")
-        await wait_for_cleaner_cycle()
-
-        assert evictable.close_count == 1
+        assert await wait_until(lambda: evictable.close_count == 1)
         await manager.close()
 
         assert evictable.close_count == 1, "shutdown must not close an already-closed engine"
