@@ -5,7 +5,8 @@ from collections.abc import AsyncIterator
 from loguru import logger
 
 from src.tts.data_storage import DataStorage
-from src.tts.engine_manager import TtsEngineContext, TtsEngineManager
+from src.tts.engine import TtsEngine
+from src.tts.engine_manager import TtsEngineManager
 from src.tts.middleware import MiddlewareType, SynthesisContext
 from src.tts.models import (
     ModelInfo,
@@ -91,11 +92,10 @@ class TtsEngineHub:
             model_id=model_info.id,
         )
 
-        async with contextlib.aclosing(
-            self._synthesize_pcm_chunks(context, engine_context)
-        ) as chunks:
-            async for chunk in chunks:
-                yield chunk
+        async with engine_context as engine:
+            async with contextlib.aclosing(self._synthesize_pcm_chunks(context, engine)) as chunks:
+                async for chunk in chunks:
+                    yield chunk
 
     @staticmethod
     def _validate_language(context: SynthesisContext) -> None:
@@ -158,7 +158,7 @@ class TtsEngineHub:
     async def _synthesize_pcm_chunks(  # noqa: C901
         self,
         context: SynthesisContext,
-        engine_context: TtsEngineContext,
+        engine: TtsEngine,
     ) -> AsyncIterator[TtsResult]:
         sentence_queue = asyncio.Queue(maxsize=self._max_concurrent_sentences_per_model)
         active_tasks = set()
@@ -166,7 +166,7 @@ class TtsEngineHub:
         producer_task = asyncio.create_task(
             self._queue_sentences(
                 context,
-                engine_context,
+                engine,
                 sentence_queue,
                 active_tasks,
             )
@@ -224,7 +224,7 @@ class TtsEngineHub:
     async def _queue_sentences(
         self,
         context: SynthesisContext,
-        engine_context: TtsEngineContext,
+        engine: TtsEngine,
         sentence_queue: asyncio.Queue,
         active_tasks: set,
     ):
@@ -233,7 +233,7 @@ class TtsEngineHub:
                 chunks_queue = asyncio.Queue(maxsize=10)
 
                 task = asyncio.create_task(
-                    self._process_sentence(engine_context, sentence, context, chunks_queue)
+                    self._process_sentence(engine, sentence, context, chunks_queue)
                 )
                 active_tasks.add(task)
                 task.add_done_callback(active_tasks.discard)
@@ -243,20 +243,17 @@ class TtsEngineHub:
 
     async def _process_sentence(
         self,
-        engine_context: TtsEngineContext,
+        engine: TtsEngine,
         sentence: str,
         context: SynthesisContext,
         chunks_queue: asyncio.Queue,
     ):
         try:
-            async with engine_context as engine:
-                async for chunk in engine.synthesize_pcm(
-                    sentence, context.voice, context.text_format, context.language
-                ):
-                    await chunks_queue.put(chunk)
-                    logger.debug(
-                        "Chunk inferenced. Size: {chunk_size}", chunk_size=chunk.audio.size
-                    )
+            async for chunk in engine.synthesize_pcm(
+                sentence, context.voice, context.text_format, context.language
+            ):
+                await chunks_queue.put(chunk)
+                logger.debug("Chunk inferenced. Size: {chunk_size}", chunk_size=chunk.audio.size)
         except asyncio.CancelledError:
             raise
         except Exception as e:

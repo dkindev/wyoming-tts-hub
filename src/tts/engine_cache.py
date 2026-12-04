@@ -1,93 +1,47 @@
 import asyncio
 import math
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Generic, TypedDict, TypeVar
 
-from loguru import logger
+K = TypeVar("K")
+V = TypeVar("V")
 
 
-class ExponentialDecayCache:
+class _EntryMeta(TypedDict):
+    score: float
+    last_updated: float
+
+
+class ExponentialDecayCache(Generic[K, V]):
+    """In-memory cache with exponential time-decay eviction policy (score * e^(-lambda * delta_t))."""
+
     def __init__(
         self,
         capacity: int,
         half_life_seconds: float = 5.0,
-        eviction_interval: float | None = None,
-        on_evict: Callable[[list[tuple[Any, Any]]], None] | None = None,
+        on_evict: Callable[[K, V], None] | None = None,
     ):
-        self._lock = asyncio.Lock()
-        self._closed = False
+        if capacity < 0:
+            raise ValueError("capacity must be non-negative")
+
         self._capacity = capacity
 
         # Half-life: During this period of inactivity, the RPS of the element will decrease by half
-        self._half_life = half_life_seconds
         # Lambda for the exponential decay formula
-        self._lambda_decay = math.log(2) / self._half_life
+        lambda_decay = math.log(2) / half_life_seconds
+        if lambda_decay < 0:
+            raise ValueError("lambda_decay must be non-negative")
 
+        self._lambda_decay = lambda_decay
         self._on_evict = on_evict
-        self._eviction_queue = asyncio.Queue() if on_evict else None
-        self._eviction_interval = eviction_interval
-        self._cleaner_task = asyncio.create_task(self._cleaner_worker()) if on_evict else None
+        self._cache: dict[K, V] = {}
+        self._meta: dict[K, _EntryMeta] = {}
 
-        self._cache = {}
-        # Metadata: {key: {"score": current_RPS_score, "last_updated": last_updated_timestamp}}
-        self._meta = {}
+    def __len__(self) -> int:
+        return len(self._cache)
 
-    @property
-    def is_closed(self) -> bool:
-        return self._closed
-
-    async def _cleaner_worker(self):
-        while True:
-            try:
-                batch = await self._get_batch()
-                if not batch:
-                    continue
-
-                self._evict_batch(batch)
-            except asyncio.CancelledError:
-                logger.debug("Background cleanup worker was forcibly cancelled.")
-
-                raise
-
-    def _evict_batch(self, batch: list[tuple[Any, Any]]):
-        try:
-            self._on_evict(batch)
-        except Exception:
-            logger.exception("Eviction callback failed")
-        finally:
-            for _ in range(len(batch)):
-                self._eviction_queue.task_done()
-
-    async def _get_batch(self) -> list:
-        interval = self._eviction_interval
-        if interval and interval > 0:
-            await asyncio.sleep(interval)
-
-            if self._eviction_queue.empty():
-                return None
-
-            return self._get_batch_nowait()
-        else:
-            first_item = await self._eviction_queue.get()
-
-            batch = [first_item]
-
-            extra_items = self._get_batch_nowait()
-            batch.extend(extra_items)
-
-            return batch
-
-    def _get_batch_nowait(self) -> list[tuple[Any, Any]]:
-        batch = []
-
-        while not self._eviction_queue.empty():
-            try:
-                item = self._eviction_queue.get_nowait()
-                batch.append(item)
-            except asyncio.QueueEmpty:
-                break
-
-        return batch
+    def __contains__(self, key: K) -> bool:
+        return key in self._cache
 
     def _decay_score(self, key: str, current_time: float) -> float:
         """Recalculates the current RPS rating of an element taking into account the elapsed time."""
@@ -98,16 +52,17 @@ class ExponentialDecayCache:
             return key_metadata["score"]
 
         # Attenuation formula: score * e^(-lambda * delta_t)
-        decayed_score = key_metadata["score"] * math.exp(-self._lambda_decay * delta_t)
-        return decayed_score
+        return key_metadata["score"] * math.exp(-self._lambda_decay * delta_t)
 
     def _update_score(self, key: str, current_time: float):
+        """Updates the entry score and time."""
         current_score = self._decay_score(key, current_time)
 
         # Updating metadata: faded rating + 1 new request
         self._meta[key] = {"score": current_score + 1.0, "last_updated": current_time}
 
-    def _evict_lowest_element(self, current_time: float):
+    def _evict_lowest_element(self, current_time: float) -> float:
+        """Evicts the entry with the lowest decayed score and returns its score."""
         min_score = float("inf")
         key_to_evict = None
 
@@ -117,35 +72,28 @@ class ExponentialDecayCache:
                 min_score = score_now
                 key_to_evict = k
 
-        if key_to_evict is not None:
-            evicted_value = self._cache[key_to_evict]
+        if key_to_evict is None:
+            return 0.0
 
-            del self._cache[key_to_evict]
-            del self._meta[key_to_evict]
+        evicted_value = self._cache.pop(key_to_evict)
+        del self._meta[key_to_evict]
 
-            if self._eviction_queue:
-                self._eviction_queue.put_nowait((key_to_evict, evicted_value))
+        if self._on_evict is not None:
+            self._on_evict(key_to_evict, evicted_value)
 
-    def __len__(self) -> int:
-        return len(self._cache)
+        return min_score
 
     def get(self, key):
-        """Gets value by key."""
-        if self._closed:
-            return None
-
+        """Returns cached value and updates its decayed score, or None if not found."""
         if key not in self._cache:
             return None
 
         current_time = asyncio.get_running_loop().time()
         self._update_score(key, current_time)
-
         return self._cache[key]
 
     def put(self, key: Any, value: Any) -> None:
-        """Adds or updates element."""
-        if self._closed:
-            raise RuntimeError("cache is closed")
+        """Adds or updates an element in the cache, evicting the lowest-scored entry if full."""
         if self._capacity <= 0:
             return
 
@@ -156,51 +104,36 @@ class ExponentialDecayCache:
             self._update_score(key, current_time)
             return
 
+        evicted_score = 0.0
         if len(self._cache) >= self._capacity:
-            self._evict_lowest_element(current_time)
+            evicted_score = self._evict_lowest_element(current_time)
 
         self._cache[key] = value
-        self._meta[key] = {"score": 1.0, "last_updated": current_time}
+        # Start with evicted_score + 1.0 (Dynamic Aging) to prevent immediate thrashing of new items
+        self._meta[key] = {"score": evicted_score + 1.0, "last_updated": current_time}
 
-    def clear(self):
-        """Clears cache."""
-        if self._eviction_queue:
-            for key, value in self._cache.items():
-                self._eviction_queue.put_nowait((key, value))
+    def delete(self, key: K) -> bool:
+        """Removes an element by key and triggers on_evict callback. Returns True if removed."""
+        if key not in self._cache:
+            return False
 
+        value = self._cache.pop(key)
+        del self._meta[key]
+
+        if self._on_evict is not None:
+            self._on_evict(key, value)
+
+        return True
+
+    def clear(self) -> None:
+        """Evicts all elements from the cache, triggering on_evict for each."""
+        if not self._cache:
+            return
+
+        items = list(self._cache.items())
         self._cache.clear()
         self._meta.clear()
 
-    async def close(self):
-        """Clears cache and close the underlying clean up task.
-
-        The cache will *not* be usable after this.
-        """
-        if self._closed:
-            return
-
-        async with self._lock:
-            if self._closed:
-                return
-
-            self._closed = True
-
-            self.clear()
-
-            if self._cleaner_task and not self._cleaner_task.done():
-                self._cleaner_task.cancel()
-
-                try:
-                    await self._cleaner_task
-                except asyncio.CancelledError:
-                    current_task = asyncio.current_task()
-                    if current_task and current_task.cancelling() > 0:
-                        raise
-                finally:
-                    batch = self._get_batch_nowait()
-                    if batch:
-                        self._evict_batch(batch)
-
-                    self._cleaner_task = None
-
-            logger.info("Сache was closed successfully, resources were released.")
+        if self._on_evict is not None:
+            for key, value in items:
+                self._on_evict(key, value)
