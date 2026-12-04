@@ -677,7 +677,7 @@ class TestShutdown:
         assert second.close_count == 1
 
     async def test_shutdown_closes_engines_deferred_from_eviction(self):
-        """Shutdown drains engines still in use, closing each exactly once."""
+        """Shutdown closes an in-use engine once; releasing its last ref afterwards is safe."""
         release = asyncio.Event()
         held = make_engine("held", hold=release)
         manager, _, _ = make_manager(
@@ -693,13 +693,19 @@ class TestShutdown:
             )
             assert await wait_until(lambda: held.active_syntheses == 1, timeout=5.0)
 
-            # Evict "held" while it is in use, then shut down before the request finishes.
+            # Evict "held" while it is in use, then begin shutdown before it finishes.
             await synthesize_via(manager, model_id="other")
-            await manager.close()
+            shutdown = asyncio.create_task(manager.close())
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert not shutdown.done(), "shutdown should still be draining the in-use engine"
 
             release.set()
             await request
+            await shutdown
+            assert held.close_count == 1, "shutdown must close the engine once it drains"
 
+        # Exiting the context releases the last reference, after the engine is detached.
         assert held.close_count == 1
 
     async def test_shutdown_is_safe_to_call_twice(self):

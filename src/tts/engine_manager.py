@@ -18,9 +18,16 @@ CLEANER_INTERVAL_SECONDS = 3.0
 
 
 class CachedTtsEngine:
-    """Bundles a loaded engine with its concurrency control."""
+    """Bundles a loaded engine with its concurrency control and Model Info identity.
+
+    The identity is recorded at build time so it outlives teardown, which detaches
+    the engine itself.
+    """
 
     def __init__(self, engine: TtsEngine, max_concurrency: int = 1) -> None:
+        # Recorded at build time: teardown detaches the engine, but the cached entry
+        # must still know which Model Info it belongs to when its last ref is released.
+        self.model_id = engine.model_info.id
         self.engine: TtsEngine | None = engine
         self.max_concurrency = max_concurrency
         self.semaphore = asyncio.Semaphore(max_concurrency)
@@ -376,7 +383,7 @@ class TtsEngineManager:
         cached_engine.ref_count = max(0, cached_engine.ref_count - 1)
 
         if cached_engine.ref_count == 0 and cached_engine.is_evicted:
-            model_id = cached_engine.engine.model_info.id
+            model_id = cached_engine.model_id
             # Remove from _pending_eviction only if that specific instance is present there.
             if self._pending_eviction.get(model_id) is cached_engine:
                 del self._pending_eviction[model_id]
