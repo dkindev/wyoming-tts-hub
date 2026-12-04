@@ -549,5 +549,4 @@ class TtsEngineManager:
             final_batch.extend(self._pending_eviction.items())
             self._pending_eviction.clear()
 
-        self._pending_warmups.clear()
         return final_batch
