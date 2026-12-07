@@ -1,3 +1,4 @@
+import unittest.mock
 from types import SimpleNamespace
 
 import pytest
@@ -236,3 +237,75 @@ class TestCounters:
         frames = await collect_hub_sentences(hub, TWO_SENTENCES, VOICE_ID)
 
         assert len(frames) > engine.chunks, "each Chunk should reach the client as many Frames"
+
+
+class TestTorchBackendWiring:
+    """The benchmark gates torch setup exactly as production startup does."""
+
+    @staticmethod
+    def build(settings, monkeypatch):
+        """Construct BenchmarkStack with everything except the torch gate stubbed."""
+        setup_calls = []
+
+        monkeypatch.setattr(
+            benchmark_sample, "setup_backend", lambda settings: setup_calls.append(settings)
+        )
+        monkeypatch.setattr(
+            benchmark_sample, "InstrumentedTtsEngineFactory", lambda **kwargs: object()
+        )
+        monkeypatch.setattr(benchmark_sample, "InMemoryDataStorage", lambda predefined: object())
+        monkeypatch.setattr(
+            benchmark_sample, "config_to_predefined_data", lambda models, prompts=None: None
+        )
+        monkeypatch.setattr(benchmark_sample, "create_openai_client", lambda settings: None)
+
+        class FakeEngineManager:
+            def __init__(self, **kwargs):
+                pass
+
+        monkeypatch.setattr(benchmark_sample, "TtsEngineManager", FakeEngineManager)
+        monkeypatch.setattr(benchmark_sample, "TtsEngineHub", lambda **kwargs: object())
+        monkeypatch.setattr(benchmark_sample, "FramingMiddleware", unittest.mock.MagicMock())
+        monkeypatch.setattr(
+            benchmark_sample, "ResolveLanguageMiddleware", unittest.mock.MagicMock()
+        )
+        monkeypatch.setattr(benchmark_sample, "SplitSentencesMiddleware", unittest.mock.MagicMock())
+        monkeypatch.setattr(benchmark_sample, "NormalizeTextMiddleware", unittest.mock.MagicMock())
+        monkeypatch.setattr(benchmark_sample, "TextSentencizerFactory", unittest.mock.MagicMock())
+        monkeypatch.setattr(benchmark_sample, "TextNormalizerFactory", unittest.mock.MagicMock())
+        monkeypatch.setattr(benchmark_sample, "SentenceRecorder", unittest.mock.MagicMock())
+
+        benchmark_sample.BenchmarkStack(settings)
+        return setup_calls
+
+    def test_an_enabled_torch_model_runs_torch_setup(self, monkeypatch):
+        settings = Settings(
+            models={"plain": {"engine_type": "silero", "languages": ["ru"]}},
+            _env_file=None,
+        )
+
+        calls = self.build(settings, monkeypatch)
+
+        assert calls == [settings]
+
+    def test_a_proxy_only_instance_never_runs_torch_setup(self, monkeypatch):
+        settings = Settings(
+            models={
+                "proxy_model": {
+                    "engine_type": "proxy",
+                    "backend_type": "openai",
+                    "languages": ["en"],
+                }
+            },
+            _env_file=None,
+        )
+
+        assert self.build(settings, monkeypatch) == []
+
+    def test_an_all_disabled_instance_never_runs_torch_setup(self, monkeypatch):
+        settings = Settings(
+            models={"plain": {"engine_type": "silero", "languages": ["ru"], "enabled": False}},
+            _env_file=None,
+        )
+
+        assert self.build(settings, monkeypatch) == []

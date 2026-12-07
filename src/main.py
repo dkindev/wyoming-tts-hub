@@ -27,7 +27,7 @@ from src.tts.middleware import (
     ResolveLanguageMiddleware,
     SplitSentencesMiddleware,
 )
-from src.tts.models import EngineType
+from src.tts.models import BackendType, EngineType
 from src.tts.preprocessing import (
     TextNormalizerFactory,
     TextSentencizerFactory,
@@ -36,11 +36,12 @@ from src.tts.preprocessing import (
 
 
 def setup_backend(settings: Settings):
-    """Configure torch at startup, independently of what backends the models declare.
+    """Configure torch for an instance that serves torch-backed Model Infos.
 
-    Torch is a hard dependency of the shipped engines, so its thread settings apply
-    whether or not any served model executes on it. A model's backend is decided per
-    Model Info, not by this server-wide setup.
+    Called only when `Settings.requires_backend(BackendType.TORCH)` says an Enabled
+    Model Info needs torch; torch is neither imported nor configured otherwise. A
+    torch-enabled instance whose torch cannot be imported or configured fails startup
+    rather than serving a partial catalogue.
     """
     import torch
 
@@ -197,7 +198,9 @@ async def main():
         logger.debug(settings)
 
     validate_proxy_config(settings)
-    setup_backend(settings)
+
+    if settings.requires_backend(BackendType.TORCH):
+        setup_backend(settings)
 
     server = AsyncServer.from_uri(settings.uri)
 

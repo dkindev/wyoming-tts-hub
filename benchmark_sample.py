@@ -47,7 +47,7 @@ from src.tts.middleware import (
     SplitSentencesMiddleware,
     SynthesisContext,
 )
-from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice
+from src.tts.models import BackendType, ModelInfo, TextFormat, TtsResult, Voice
 from src.tts.preprocessing import TextNormalizerFactory, TextSentencizerFactory
 
 # Long enough to be split into several Sentences: a single Sentence measures one
@@ -292,7 +292,8 @@ class BenchmarkStack:
     """The real server wiring, plus the instrumentation this benchmark needs."""
 
     def __init__(self, settings: Settings):
-        setup_backend(settings)
+        if settings.requires_backend(BackendType.TORCH):
+            setup_backend(settings)
 
         self.recorder = SentenceRecorder()
         self.engines = InstrumentedTtsEngineFactory(settings=settings)

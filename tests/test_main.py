@@ -33,7 +33,7 @@ from src.main import (
     warn_unreachable_prompts,
 )
 from src.tts.data_storage import InMemoryDataStorage
-from src.tts.models import NormalizationType, Prompt, TextFormat, VoiceNormalization
+from src.tts.models import BackendType, NormalizationType, Prompt, TextFormat, VoiceNormalization
 from tests.helpers import FakeDataStorage, make_model_info
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -125,28 +125,6 @@ class TestSetupBackend:
         set_num_threads.assert_called_once_with(3)
         set_interop.assert_called_once_with(2)
         flush_denormal.assert_not_called()
-
-    def test_torch_is_configured_even_when_a_model_declares_openai(self, monkeypatch):
-        """Torch setup is unconditional; a model's own backend does not change it."""
-        monkeypatch.setenv("TTS_TORCH__NUM_THREADS", "3")
-        settings = Settings(
-            models={
-                "delegated": {
-                    "engine_type": "silero",
-                    "backend_type": "openai",
-                    "languages": ["ru"],
-                }
-            }
-        )
-
-        with (
-            unittest.mock.patch("torch.set_num_threads") as set_num_threads,
-            unittest.mock.patch("torch.set_num_interop_threads"),
-            unittest.mock.patch("torch.set_flush_denormal"),
-        ):
-            setup_backend(settings)
-
-        set_num_threads.assert_called_once_with(3)
 
     def test_torch_backend_applies_flush_denormal_when_enabled(self, monkeypatch):
         """flush_denormal is only pushed when the setting asks for it."""
@@ -1097,3 +1075,291 @@ class TestPackageMetadata:
 
         assert "tts-engine-hub" in keywords
         assert "silero" in keywords
+
+
+class TestTorchBackendWiring:
+    """Startup configures torch only when an Enabled Model Info declares it."""
+
+    @staticmethod
+    def torch_settings():
+        """One enabled Silero Model Info on the torch backend."""
+        return Settings(
+            models={"plain": {"engine_type": "silero", "languages": ["ru"]}},
+            zeroconf="",
+            _env_file=None,
+        )
+
+    @staticmethod
+    def disabled_settings():
+        """Only disabled Model Infos, torch-backed and otherwise."""
+        return Settings(
+            models={
+                "local": {
+                    "engine_type": "silero",
+                    "languages": ["ru"],
+                    "enabled": False,
+                },
+                "delegated": {
+                    "engine_type": "proxy",
+                    "backend_type": "openai",
+                    "languages": ["en"],
+                    "enabled": False,
+                },
+            },
+            zeroconf="",
+            _env_file=None,
+        )
+
+    @staticmethod
+    def other_backend_settings():
+        """One enabled Model Info whose backend is not torch."""
+        return Settings(
+            models={
+                "plain": {
+                    "engine_type": "silero",
+                    "languages": ["ru"],
+                    "backend_type": BackendType.OPENAI.value,
+                }
+            },
+            zeroconf="",
+            _env_file=None,
+        )
+
+    @staticmethod
+    def proxy_only_settings():
+        """One enabled Proxy Model Info; torch serves nothing."""
+        return proxy_settings(zeroconf="")
+
+    @staticmethod
+    async def start(settings, monkeypatch, events):
+        """Run main() with the server and engine stack stubbed, recording what it reaches."""
+        monkeypatch.setattr(main_module, "get_settings", lambda: settings)
+        monkeypatch.setattr(main_module, "validate_proxy_config", lambda settings: None)
+        monkeypatch.setattr(main_module, "create_openai_client", lambda settings: None)
+
+        def setup_backend(settings):
+            events.append(("setup_backend", settings))
+
+        monkeypatch.setattr(main_module, "setup_backend", setup_backend)
+
+        class FakeServer:
+            async def run(self, client_factory):
+                events.append(("server_run", None))
+
+        def from_uri(uri):
+            events.append(("server_bind", uri))
+            return FakeServer()
+
+        monkeypatch.setattr(main_module.AsyncServer, "from_uri", from_uri)
+
+        def prepare_config(models, prompts=None):
+            events.append(("config", None))
+            return None
+
+        monkeypatch.setattr(main_module, "config_to_predefined_data", prepare_config)
+
+        def make_storage(predefined):
+            events.append(("storage", None))
+            return FakeDataStorage()
+
+        monkeypatch.setattr(main_module, "InMemoryDataStorage", make_storage)
+        monkeypatch.setattr(main_module, "validate_prompt_references", lambda s, d: None)
+        monkeypatch.setattr(main_module, "warn_unreachable_prompts", lambda s, d: None)
+
+        class FakeEngineManager:
+            def __init__(self, **kwargs):
+                pass
+
+            async def warmup(self):
+                return None
+
+            async def close(self):
+                return None
+
+        monkeypatch.setattr(main_module, "TtsEngineManager", FakeEngineManager)
+        monkeypatch.setattr(main_module, "TtsEngineHub", lambda **kwargs: object())
+
+        await main_module.main()
+        return [name for name, _ in events]
+
+    @pytest.mark.asyncio
+    async def test_an_enabled_torch_model_runs_torch_setup_with_the_settings(self, monkeypatch):
+        """The torch setup receives the server's Settings, as before."""
+        settings = self.torch_settings()
+        events: list[tuple[str, object]] = []
+
+        await self.start(settings, monkeypatch, events)
+
+        setups = [payload for name, payload in events if name == "setup_backend"]
+        assert setups == [settings]
+
+    @pytest.mark.asyncio
+    async def test_torch_setup_precedes_server_bind_and_configuration_and_domain_data(
+        self, monkeypatch
+    ):
+        """Torch is ready before the server binds and before anything is integrated."""
+        events: list[tuple[str, object]] = []
+
+        order = await self.start(self.torch_settings(), monkeypatch, events)
+
+        setup_at = order.index("setup_backend")
+        assert setup_at < order.index("server_bind")
+        assert setup_at < order.index("server_run")
+        assert setup_at < order.index("config")
+        assert setup_at < order.index("storage")
+
+    @pytest.mark.asyncio
+    async def test_an_all_disabled_startup_never_runs_torch_setup(self, monkeypatch):
+        events: list[tuple[str, object]] = []
+
+        order = await self.start(self.disabled_settings(), monkeypatch, events)
+
+        assert "setup_backend" not in order
+        assert "server_run" in order
+
+    @pytest.mark.asyncio
+    async def test_a_proxy_only_startup_never_runs_torch_setup(self, monkeypatch):
+        events: list[tuple[str, object]] = []
+
+        order = await self.start(self.proxy_only_settings(), monkeypatch, events)
+
+        assert "setup_backend" not in order
+        assert "server_run" in order
+
+    @pytest.mark.asyncio
+    async def test_an_enabled_non_torch_backend_does_not_run_torch_setup(self, monkeypatch):
+        events: list[tuple[str, object]] = []
+
+        order = await self.start(self.other_backend_settings(), monkeypatch, events)
+
+        assert "setup_backend" not in order
+        assert "server_run" in order
+
+    @pytest.mark.asyncio
+    async def test_a_torch_setup_failure_stops_startup_before_the_server(self, monkeypatch):
+        """A torch-enabled startup fails fast; nothing half-built serves a partial catalogue."""
+        reached = []
+
+        async def start_with_failing_setup():
+            monkeypatch.setattr(main_module, "get_settings", lambda: self.torch_settings())
+            monkeypatch.setattr(main_module, "validate_proxy_config", lambda settings: None)
+
+            def fail(settings):
+                raise RuntimeError("torch cannot be configured")
+
+            monkeypatch.setattr(main_module, "setup_backend", fail)
+            monkeypatch.setattr(
+                main_module.AsyncServer, "from_uri", lambda uri: reached.append("server")
+            )
+            monkeypatch.setattr(
+                main_module, "TtsEngineFactory", lambda **kwargs: reached.append("factory")
+            )
+
+            await main_module.main()
+
+        with pytest.raises(RuntimeError, match="torch cannot be configured"):
+            await start_with_failing_setup()
+
+        assert reached == []
+
+    @pytest.mark.asyncio
+    async def test_a_torch_that_cannot_be_imported_fails_fast(self, monkeypatch):
+        """A torch-enabled startup fails when torch cannot be imported at all."""
+        reached = []
+
+        monkeypatch.setattr(main_module, "get_settings", lambda: self.torch_settings())
+        monkeypatch.setattr(main_module, "validate_proxy_config", lambda settings: None)
+        monkeypatch.setattr(
+            main_module.AsyncServer, "from_uri", lambda uri: reached.append("server")
+        )
+        monkeypatch.setitem(sys.modules, "torch", None)
+
+        with pytest.raises(ImportError):
+            await main_module.main()
+
+        assert reached == []
+
+    @pytest.mark.asyncio
+    async def test_a_torch_that_cannot_be_configured_fails_fast(self, monkeypatch):
+        """A torch import that succeeds but configuration that fails stops startup."""
+        reached = []
+
+        monkeypatch.setattr(main_module, "get_settings", lambda: self.torch_settings())
+        monkeypatch.setattr(main_module, "validate_proxy_config", lambda settings: None)
+        monkeypatch.setattr(
+            main_module.AsyncServer, "from_uri", lambda uri: reached.append("server")
+        )
+
+        with unittest.mock.patch(
+            "torch.set_num_threads", side_effect=RuntimeError("no threads for you")
+        ):
+            with pytest.raises(RuntimeError, match="no threads for you"):
+                await main_module.main()
+
+        assert reached == []
+
+
+class TestProxyOnlyStartupNeverImportsTorch:
+    """A Proxy-only startup leaves torch out of the process, not merely unconfigured."""
+
+    def test_proxy_only_startup_never_imports_or_configures_torch(self, tmp_path):
+        script = """
+import asyncio
+import sys
+
+import src.main as main_module
+
+class FakeServer:
+    async def run(self, client_factory):
+        return None
+
+def from_uri(uri):
+    return FakeServer()
+
+main_module.AsyncServer.from_uri = from_uri
+main_module.create_openai_client = lambda settings: None
+main_module.validate_proxy_config = lambda settings: None
+main_module.validate_prompt_references = lambda settings, storage: None
+main_module.warn_unreachable_prompts = lambda settings, storage: None
+
+class FakeEngineManager:
+    def __init__(self, **kwargs):
+        pass
+
+    async def warmup(self):
+        return None
+
+    async def close(self):
+        return None
+
+main_module.TtsEngineManager = FakeEngineManager
+main_module.TtsEngineHub = lambda **kwargs: object()
+
+settings = main_module.Settings(
+    models={
+        "proxy_model": {
+            "engine_type": "proxy",
+            "backend_type": "openai",
+            "languages": ["en"],
+        }
+    },
+    zeroconf="",
+    _env_file=None,
+)
+main_module.get_settings = lambda: settings
+
+asyncio.run(main_module.main())
+
+leaked = sorted(name for name in ("torch", "qwen_tts") if name in sys.modules)
+if leaked:
+    raise SystemExit(f"proxy-only startup loaded: {', '.join(leaked)}")
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=tmp_path,
+            env=subprocess_env(PYTHONPATH=str(REPO_ROOT)),
+            capture_output=True,
+            text=True,
+        )
+
+        assert result.returncode == 0, result.stderr

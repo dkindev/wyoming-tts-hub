@@ -636,3 +636,70 @@ def test_env_example_carries_no_prompt_keys():
 
     assert "TTS_NORMALIZATION__TEXT__PROMPTS" not in template
     assert "TTS_NORMALIZATION__SSML__PROMPTS" not in template
+
+
+class TestRequiresBackend:
+    """`Settings.requires_backend` answers from Enabled Model Configs only, any Backend."""
+
+    @staticmethod
+    def settings_with_backend(declared_backend: BackendType, enabled: bool) -> Settings:
+        """One Model Info declaring `declared_backend`, enabled or not."""
+        return Settings(
+            models={
+                "model": {
+                    "engine_type": "silero",
+                    "languages": ["ru"],
+                    "backend_type": declared_backend.value,
+                    "enabled": enabled,
+                }
+            },
+            _env_file=None,
+        )
+
+    @pytest.mark.parametrize("queried_backend", list(BackendType))
+    def test_an_instance_with_no_models_requires_nothing(self, queried_backend):
+        settings = Settings(models={}, _env_file=None)
+
+        assert settings.requires_backend(queried_backend) is False
+
+    @pytest.mark.parametrize(
+        ("declared_backend", "enabled", "queried_backend", "expected"),
+        [
+            (BackendType.TORCH, True, BackendType.TORCH, True),
+            (BackendType.TORCH, True, BackendType.OPENAI, False),
+            (BackendType.TORCH, False, BackendType.TORCH, False),
+            (BackendType.TORCH, False, BackendType.OPENAI, False),
+            (BackendType.OPENAI, True, BackendType.TORCH, False),
+            (BackendType.OPENAI, True, BackendType.OPENAI, True),
+            (BackendType.OPENAI, False, BackendType.TORCH, False),
+            (BackendType.OPENAI, False, BackendType.OPENAI, False),
+        ],
+    )
+    def test_truth_table(self, declared_backend, enabled, queried_backend, expected):
+        """Only an Enabled Model Info declaring this backend makes it required."""
+        settings = self.settings_with_backend(declared_backend, enabled)
+
+        assert settings.requires_backend(queried_backend) is expected
+
+    def test_answers_from_enabled_models_only_when_backends_are_mixed(self):
+        """A disabled Model Info's backend cannot tip the answer."""
+        settings = Settings(
+            models={
+                "local": {
+                    "engine_type": "silero",
+                    "languages": ["ru"],
+                    "backend_type": "torch",
+                    "enabled": True,
+                },
+                "delegated": {
+                    "engine_type": "proxy",
+                    "languages": ["en"],
+                    "backend_type": "openai",
+                    "enabled": False,
+                },
+            },
+            _env_file=None,
+        )
+
+        assert settings.requires_backend(BackendType.TORCH) is True
+        assert settings.requires_backend(BackendType.OPENAI) is False

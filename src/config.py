@@ -452,6 +452,12 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    def requires_backend(self, backend_type: BackendType) -> bool:
+        """Whether any Enabled Model Info declares this Backend."""
+        return any(
+            model.enabled and model.backend_type is backend_type for model in self.models.values()
+        )
+
     @classmethod
     def settings_customise_sources(
         cls,
