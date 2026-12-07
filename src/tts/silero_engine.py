@@ -9,8 +9,8 @@ import torch
 import yaml
 from loguru import logger
 
-from src.tts.engine import TorchTtsEngine
 from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice
+from src.tts.torch_engine import TorchTtsEngine
 
 
 class SileroTtsEngine(TorchTtsEngine):

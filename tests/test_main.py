@@ -46,6 +46,31 @@ def usable_settings():
     return OpenAiSettings(base_url="http://localhost:8080/v1", api_key="key")
 
 
+class TestImportLoadsNoTorchBackend:
+    """Importing the server entry module pays for no torch-backed TTS Engine."""
+
+    def test_a_clean_interpreter_leaves_torch_and_qwen3_unloaded(self, tmp_path):
+        """Importing src.main in a fresh interpreter loads neither torch nor qwen_tts."""
+        script = """
+import sys
+
+import src.main
+
+leaked = sorted(name for name in ("torch", "qwen_tts") if name in sys.modules)
+if leaked:
+    raise SystemExit(f"importing src.main loaded: {', '.join(leaked)}")
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=tmp_path,
+            env=subprocess_env(PYTHONPATH=str(REPO_ROOT)),
+            capture_output=True,
+            text=True,
+        )
+
+        assert result.returncode == 0, result.stderr
+
+
 class TestImportIsSideEffectFree:
     """Importing the server entry module reads no configuration."""
 

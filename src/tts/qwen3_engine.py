@@ -11,8 +11,8 @@ from huggingface_hub import snapshot_download
 from loguru import logger
 from qwen_tts import Qwen3TTSModel
 
-from src.tts.engine import TorchTtsEngine
 from src.tts.models import ModelInfo, TextFormat, TtsResult, Voice
+from src.tts.torch_engine import TorchTtsEngine
 from src.tts.voice_prompt_cache import VoicePromptCache
 
 CHECKPOINT_DIRECTORY = "qwen3"

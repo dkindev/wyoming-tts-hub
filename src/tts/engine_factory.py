@@ -1,14 +1,17 @@
+from __future__ import annotations
+
 import os
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from openai import AsyncOpenAI
 
 from src.config import Settings
 from src.tts.engine import TtsEngine
 from src.tts.models import ModelInfo
-from src.tts.openai_engine import OpenAiTtsEngine
-from src.tts.qwen3_engine import Qwen3TtsEngine
-from src.tts.silero_engine import SileroTtsEngine
+
+if TYPE_CHECKING:
+    from src.tts.openai_engine import OpenAiTtsEngine
 
 
 class TtsEngineFactory:
@@ -17,25 +20,40 @@ class TtsEngineFactory:
         settings: Settings,
         openai_client_factory: Callable[..., AsyncOpenAI] | None = None,
     ):
+        self._settings = settings
         self._openai_client_factory = openai_client_factory
         self._builders: dict[str, Callable[[ModelInfo], TtsEngine]] = {
             # key: "{engine_type}__{backend_type}"
-            "silero__torch": lambda model_info: SileroTtsEngine(
-                model_info=model_info,
-                device=settings.torch.device,
-                sample_rate=settings.silero.sample_rate,
-                models_dir=settings.models_dir,
-                models_yml_url=str(settings.silero.models_yml_url),
-                models_yml_hash=settings.silero.models_yml_hash,
-            ),
-            "qwen3__torch": lambda model_info: Qwen3TtsEngine(
-                model_info=model_info,
-                device=settings.torch.device,
-                models_dir=settings.models_dir,
-                voice_prompt_capacity=settings.max_voice_prompts,
-            ),
+            "silero__torch": self._create_silero_engine,
+            "qwen3__torch": self._create_qwen3_engine,
             "proxy__openai": self._create_openai_engine,
         }
+
+    def _create_silero_engine(self, model_info: ModelInfo) -> TtsEngine:
+        """Build a Silero TTS Engine, importing its family on first build."""
+        from src.tts.silero_engine import SileroTtsEngine
+
+        settings = self._settings
+        return SileroTtsEngine(
+            model_info=model_info,
+            device=settings.torch.device,
+            sample_rate=settings.silero.sample_rate,
+            models_dir=settings.models_dir,
+            models_yml_url=str(settings.silero.models_yml_url),
+            models_yml_hash=settings.silero.models_yml_hash,
+        )
+
+    def _create_qwen3_engine(self, model_info: ModelInfo) -> TtsEngine:
+        """Build a Qwen3-TTS Engine, importing its family on first build."""
+        from src.tts.qwen3_engine import Qwen3TtsEngine
+
+        settings = self._settings
+        return Qwen3TtsEngine(
+            model_info=model_info,
+            device=settings.torch.device,
+            models_dir=settings.models_dir,
+            voice_prompt_capacity=settings.max_voice_prompts,
+        )
 
     def _create_openai_engine(self, model_info: ModelInfo) -> OpenAiTtsEngine:
         """Build a Proxy engine from the service it names and its process-environment key.
@@ -56,6 +74,8 @@ class TtsEngineFactory:
                 f"Model '{model_info.id}' names environment variable '{variable}' in "
                 "api_key_env, but it is unset or empty in the process environment"
             )
+
+        from src.tts.openai_engine import OpenAiTtsEngine
 
         return OpenAiTtsEngine(
             model_info=model_info,
