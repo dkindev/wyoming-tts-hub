@@ -23,11 +23,12 @@ from src.config import (
     PromptConfig,
     Settings,
     TextFormatNormalizationSettings,
+    TorchSettings,
     config_to_predefined_data,
 )
 from src.main import (
     create_openai_client,
-    setup_backend,
+    setup_torch_backend,
     validate_prompt_references,
     validate_proxy_config,
     warn_unreachable_prompts,
@@ -107,36 +108,32 @@ import src.main
         assert result.returncode == 0, result.stderr
 
 
-class TestSetupBackend:
-    def test_torch_backend_applies_thread_settings(self, monkeypatch):
+class TestSetupTorchBackend:
+    def test_torch_backend_applies_thread_settings(self):
         """The torch backend pushes the configured thread counts into torch."""
-        monkeypatch.setenv("TTS_TORCH__NUM_THREADS", "3")
-        monkeypatch.setenv("TTS_TORCH__NUM_INTEROP_THREADS", "2")
-        monkeypatch.setenv("TTS_TORCH__FLUSH_DENORMAL", "false")
-        settings = Settings()
+        settings = TorchSettings(num_threads=3, num_interop_threads=2, flush_denormal=False)
 
         with (
             unittest.mock.patch("torch.set_num_threads") as set_num_threads,
             unittest.mock.patch("torch.set_num_interop_threads") as set_interop,
             unittest.mock.patch("torch.set_flush_denormal") as flush_denormal,
         ):
-            setup_backend(settings)
+            setup_torch_backend(settings)
 
         set_num_threads.assert_called_once_with(3)
         set_interop.assert_called_once_with(2)
         flush_denormal.assert_not_called()
 
-    def test_torch_backend_applies_flush_denormal_when_enabled(self, monkeypatch):
+    def test_torch_backend_applies_flush_denormal_when_enabled(self):
         """flush_denormal is only pushed when the setting asks for it."""
-        monkeypatch.setenv("TTS_TORCH__FLUSH_DENORMAL", "true")
-        settings = Settings()
+        settings = TorchSettings(flush_denormal=True)
 
         with (
             unittest.mock.patch("torch.set_num_threads"),
             unittest.mock.patch("torch.set_num_interop_threads"),
             unittest.mock.patch("torch.set_flush_denormal") as flush_denormal,
         ):
-            setup_backend(settings)
+            setup_torch_backend(settings)
 
         flush_denormal.assert_called_once_with(True)
 
@@ -712,7 +709,7 @@ class TestStartupPromptTranslation:
             zeroconf="",
         )
         monkeypatch.setattr(main_module, "get_settings", lambda: settings)
-        monkeypatch.setattr(main_module, "setup_backend", lambda settings: None)
+        monkeypatch.setattr(main_module, "setup_torch_backend", lambda settings: None)
         monkeypatch.setattr(main_module, "create_openai_client", lambda settings: None)
 
         class FakeServer:
@@ -758,7 +755,7 @@ class TestEngineManagerWiring:
         """Each model carries its own backend, so the manager needs none of its own."""
         settings = Settings(zeroconf="")
         monkeypatch.setattr(main_module, "get_settings", lambda: settings)
-        monkeypatch.setattr(main_module, "setup_backend", lambda settings: None)
+        monkeypatch.setattr(main_module, "setup_torch_backend", lambda settings: None)
         monkeypatch.setattr(main_module, "create_openai_client", lambda settings: None)
 
         class FakeServer:
@@ -796,7 +793,7 @@ class TestProxyValidationWiring:
     async def start(settings, monkeypatch):
         """Run main() with the server and engine stack stubbed, returning what it reached."""
         monkeypatch.setattr(main_module, "get_settings", lambda: settings)
-        monkeypatch.setattr(main_module, "setup_backend", lambda settings: None)
+        monkeypatch.setattr(main_module, "setup_torch_backend", lambda settings: None)
         monkeypatch.setattr(main_module, "create_openai_client", lambda settings: None)
 
         reached = []
@@ -831,7 +828,7 @@ class TestProxyValidationWiring:
 
         reached = []
         monkeypatch.setattr(
-            main_module, "setup_backend", lambda settings: reached.append("backend")
+            main_module, "setup_torch_backend", lambda settings: reached.append("backend")
         )
         monkeypatch.setattr(
             main_module.AsyncServer,
@@ -1137,10 +1134,10 @@ class TestTorchBackendWiring:
         monkeypatch.setattr(main_module, "validate_proxy_config", lambda settings: None)
         monkeypatch.setattr(main_module, "create_openai_client", lambda settings: None)
 
-        def setup_backend(settings):
-            events.append(("setup_backend", settings))
+        def setup_torch_backend(settings):
+            events.append(("setup_torch_backend", settings))
 
-        monkeypatch.setattr(main_module, "setup_backend", setup_backend)
+        monkeypatch.setattr(main_module, "setup_torch_backend", setup_torch_backend)
 
         class FakeServer:
             async def run(self, client_factory):
@@ -1183,15 +1180,15 @@ class TestTorchBackendWiring:
         return [name for name, _ in events]
 
     @pytest.mark.asyncio
-    async def test_an_enabled_torch_model_runs_torch_setup_with_the_settings(self, monkeypatch):
-        """The torch setup receives the server's Settings, as before."""
+    async def test_an_enabled_torch_model_runs_torch_setup_with_torch_settings(self, monkeypatch):
+        """The torch setup receives `Settings.torch`, not the whole server `Settings`."""
         settings = self.torch_settings()
         events: list[tuple[str, object]] = []
 
         await self.start(settings, monkeypatch, events)
 
-        setups = [payload for name, payload in events if name == "setup_backend"]
-        assert setups == [settings]
+        setups = [payload for name, payload in events if name == "setup_torch_backend"]
+        assert setups == [settings.torch]
 
     @pytest.mark.asyncio
     async def test_torch_setup_precedes_server_bind_and_configuration_and_domain_data(
@@ -1202,7 +1199,7 @@ class TestTorchBackendWiring:
 
         order = await self.start(self.torch_settings(), monkeypatch, events)
 
-        setup_at = order.index("setup_backend")
+        setup_at = order.index("setup_torch_backend")
         assert setup_at < order.index("server_bind")
         assert setup_at < order.index("server_run")
         assert setup_at < order.index("config")
@@ -1214,7 +1211,7 @@ class TestTorchBackendWiring:
 
         order = await self.start(self.disabled_settings(), monkeypatch, events)
 
-        assert "setup_backend" not in order
+        assert "setup_torch_backend" not in order
         assert "server_run" in order
 
     @pytest.mark.asyncio
@@ -1223,7 +1220,7 @@ class TestTorchBackendWiring:
 
         order = await self.start(self.proxy_only_settings(), monkeypatch, events)
 
-        assert "setup_backend" not in order
+        assert "setup_torch_backend" not in order
         assert "server_run" in order
 
     @pytest.mark.asyncio
@@ -1232,7 +1229,7 @@ class TestTorchBackendWiring:
 
         order = await self.start(self.other_backend_settings(), monkeypatch, events)
 
-        assert "setup_backend" not in order
+        assert "setup_torch_backend" not in order
         assert "server_run" in order
 
     @pytest.mark.asyncio
@@ -1247,7 +1244,7 @@ class TestTorchBackendWiring:
             def fail(settings):
                 raise RuntimeError("torch cannot be configured")
 
-            monkeypatch.setattr(main_module, "setup_backend", fail)
+            monkeypatch.setattr(main_module, "setup_torch_backend", fail)
             monkeypatch.setattr(
                 main_module.AsyncServer, "from_uri", lambda uri: reached.append("server")
             )

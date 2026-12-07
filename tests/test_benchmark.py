@@ -248,7 +248,7 @@ class TestTorchBackendWiring:
         setup_calls = []
 
         monkeypatch.setattr(
-            benchmark_sample, "setup_backend", lambda settings: setup_calls.append(settings)
+            benchmark_sample, "setup_torch_backend", lambda settings: setup_calls.append(settings)
         )
         monkeypatch.setattr(
             benchmark_sample, "InstrumentedTtsEngineFactory", lambda **kwargs: object()
@@ -286,7 +286,7 @@ class TestTorchBackendWiring:
 
         calls = self.build(settings, monkeypatch)
 
-        assert calls == [settings]
+        assert calls == [settings.torch]
 
     def test_a_proxy_only_instance_never_runs_torch_setup(self, monkeypatch):
         settings = Settings(

@@ -12,6 +12,7 @@ from src.config import (
     NormalizationSettings,
     OpenAiSettings,
     Settings,
+    TorchSettings,
     config_to_predefined_data,
     get_settings,
 )
@@ -35,19 +36,19 @@ from src.tts.preprocessing import (
 )
 
 
-def setup_backend(settings: Settings):
+def setup_torch_backend(settings: TorchSettings):
     """Configure torch for an instance that serves torch-backed Model Infos.
 
     Called only when `Settings.requires_backend(BackendType.TORCH)` says an Enabled
-    Model Info needs torch; torch is neither imported nor configured otherwise. A
-    torch-enabled instance whose torch cannot be imported or configured fails startup
-    rather than serving a partial catalogue.
+    Model Info needs torch; callers pass `Settings.torch`. Torch is neither imported
+    nor configured otherwise. A torch-enabled instance whose torch cannot be imported
+    or configured fails startup rather than serving a partial catalogue.
     """
     import torch
 
-    torch.set_num_threads(settings.torch.num_threads)
-    torch.set_num_interop_threads(settings.torch.num_interop_threads)
-    if settings.torch.flush_denormal and hasattr(torch, "set_flush_denormal"):
+    torch.set_num_threads(settings.num_threads)
+    torch.set_num_interop_threads(settings.num_interop_threads)
+    if settings.flush_denormal and hasattr(torch, "set_flush_denormal"):
         torch.set_flush_denormal(True)
 
 
@@ -200,7 +201,7 @@ async def main():
     validate_proxy_config(settings)
 
     if settings.requires_backend(BackendType.TORCH):
-        setup_backend(settings)
+        setup_torch_backend(settings.torch)
 
     server = AsyncServer.from_uri(settings.uri)
 

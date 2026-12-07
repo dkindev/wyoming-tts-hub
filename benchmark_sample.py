@@ -32,7 +32,7 @@ from wyoming.tts import Synthesize, SynthesizeVoice
 from src.config import Settings, config_to_predefined_data, get_settings
 from src.handler import TtsEngineHubEventHandler
 from src.logger import setup_logging
-from src.main import create_openai_client, setup_backend
+from src.main import create_openai_client, setup_torch_backend
 from src.tts.data_storage import InMemoryDataStorage
 from src.tts.engine import TtsEngine
 from src.tts.engine_factory import TtsEngineFactory
@@ -293,7 +293,7 @@ class BenchmarkStack:
 
     def __init__(self, settings: Settings):
         if settings.requires_backend(BackendType.TORCH):
-            setup_backend(settings)
+            setup_torch_backend(settings.torch)
 
         self.recorder = SentenceRecorder()
         self.engines = InstrumentedTtsEngineFactory(settings=settings)
