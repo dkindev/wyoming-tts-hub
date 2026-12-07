@@ -1,17 +1,11 @@
-from __future__ import annotations
-
 import os
 from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 from openai import AsyncOpenAI
 
 from src.config import Settings
 from src.tts.engine import TtsEngine
 from src.tts.models import ModelInfo
-
-if TYPE_CHECKING:
-    from src.tts.openai_engine import OpenAiTtsEngine
 
 
 class TtsEngineFactory:
@@ -55,7 +49,7 @@ class TtsEngineFactory:
             voice_prompt_capacity=settings.max_voice_prompts,
         )
 
-    def _create_openai_engine(self, model_info: ModelInfo) -> OpenAiTtsEngine:
+    def _create_openai_engine(self, model_info: ModelInfo) -> TtsEngine:
         """Build a Proxy engine from the service it names and its process-environment key.
 
         The named variable is the only source of the key: no dotenv file and no
