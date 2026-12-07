@@ -24,15 +24,29 @@ class CachedTtsEngine:
     the engine itself.
     """
 
-    def __init__(self, engine: TtsEngine, max_concurrency: int = 1) -> None:
-        # Recorded at build time: teardown detaches the engine, but the cached entry
-        # must still know which Model Info it belongs to when its last ref is released.
-        self.model_id = engine.model_info.id
+    def __init__(
+        self,
+        engine: TtsEngine,
+        max_concurrency: int = 1,
+        on_zero_refs: Callable[["CachedTtsEngine"], None] | None = None,
+    ) -> None:
         self.engine: TtsEngine | None = engine
         self.max_concurrency = max_concurrency
         self.semaphore = asyncio.Semaphore(max_concurrency)
         self.ref_count: int = 0
         self.is_evicted: bool = False
+        self._on_zero_refs = on_zero_refs
+
+    def acquire_ref(self) -> None:
+        self.ref_count += 1
+
+    def release_ref(self) -> None:
+        if self.ref_count <= 0:
+            return
+
+        self.ref_count -= 1
+        if self.ref_count == 0 and self._on_zero_refs is not None:
+            self._on_zero_refs(self)
 
     async def acquire_all(self, timeout: float = 10.0) -> bool:
         """Waits for all active synthesis tasks to finish by acquiring all semaphore slots."""
@@ -56,16 +70,14 @@ class TtsEngineContext:
         self,
         cached_engine: CachedTtsEngine,
         inference_timeout: float,
-        release_engine_ref: Callable[[CachedTtsEngine], None],
     ):
         self._cached_engine = cached_engine
         self._inference_timeout = inference_timeout
-        self._release_engine_ref = release_engine_ref
         self._ref_held = True
 
     async def __aenter__(self) -> TtsEngine:
-        if not self._ref_held:
-            raise RuntimeError("TtsEngineContext cannot be entered more than once")
+        if not self._ref_held or self._cached_engine.engine is None:
+            raise RuntimeError("TtsEngineContext is invalid or already closed")
 
         return ImmutableSharedTtsEngine(
             inference_timeout=self._inference_timeout, cached_engine=self._cached_engine
@@ -77,7 +89,7 @@ class TtsEngineContext:
     def _release_ref_once(self) -> None:
         if self._ref_held:
             self._ref_held = False
-            self._release_engine_ref(self._cached_engine)
+            self._cached_engine.release_ref()
 
     def __del__(self) -> None:
         if getattr(self, "_ref_held", False):
@@ -221,7 +233,7 @@ class TtsEngineManager:
 
         cached = self._cache.get(model_id)
         if cached is not None:
-            self._acquire_engine_ref(cached)
+            cached.acquire_ref()
             return self._create_engine_context(cached)
 
         cached = self._try_resurrect_engine(model_id)
@@ -240,7 +252,7 @@ class TtsEngineManager:
         if self._closed:
             raise RuntimeError("Engine manager is closed")
 
-        self._acquire_engine_ref(cached)
+        cached.acquire_ref()
         return self._create_engine_context(cached)
 
     def _get_models_for_warmup(self) -> list[ModelInfo]:
@@ -318,7 +330,6 @@ class TtsEngineManager:
         return TtsEngineContext(
             cached_engine=cached_engine,
             inference_timeout=self._inference_timeout,
-            release_engine_ref=self._release_engine_ref,
         )
 
     def _try_resurrect_engine(self, model_id: str) -> CachedTtsEngine | None:
@@ -332,7 +343,7 @@ class TtsEngineManager:
         cached.is_evicted = False
         # IMPORTANT: We increment `ref_count` first, so that regardless of how `self._cache.put()` behaves—even
         # if the item is immediately evicted again—it ends up in `_pending_eviction` rather than `_dead_pool`!
-        self._acquire_engine_ref(cached)
+        cached.acquire_ref()
         self._cache.put(model_id, cached)
 
         logger.debug("Resurrected model '{model_id}' back to active cache", model_id=model_id)
@@ -361,6 +372,7 @@ class TtsEngineManager:
         return CachedTtsEngine(
             engine=engine,
             max_concurrency=self._max_concurrent_sentences_per_model,
+            on_zero_refs=lambda c, mid=model_info.id: self._on_engine_zero_refs(mid, c),
         )
 
     def _handle_cache_eviction(self, model_id: str, cached_engine: CachedTtsEngine) -> None:
@@ -376,18 +388,10 @@ class TtsEngineManager:
         else:
             self._dead_pool[model_id] = cached_engine
 
-    def _acquire_engine_ref(self, cached_engine: CachedTtsEngine) -> None:
-        cached_engine.ref_count += 1
-
-    def _release_engine_ref(self, cached_engine: CachedTtsEngine) -> None:
-        cached_engine.ref_count = max(0, cached_engine.ref_count - 1)
-
-        if cached_engine.ref_count == 0 and cached_engine.is_evicted:
-            model_id = cached_engine.model_id
-            # Remove from _pending_eviction only if that specific instance is present there.
-            if self._pending_eviction.get(model_id) is cached_engine:
-                del self._pending_eviction[model_id]
-                self._dead_pool[model_id] = cached_engine
+    def _on_engine_zero_refs(self, model_id: str, cached: CachedTtsEngine) -> None:
+        if cached.is_evicted and self._pending_eviction.get(model_id) is cached:
+            del self._pending_eviction[model_id]
+            self._dead_pool[model_id] = cached
 
     async def _cleaner_worker(self):
         while True:
