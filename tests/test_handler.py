@@ -15,10 +15,10 @@ from wyoming.tts import (
 )
 
 from src import PROJECT_NAME, __metadata__
-from src.handler import TtsEngineHubEventHandler, _create_wyoming_info
+from src.handler import ENGINE_REPO_URLS, TtsEngineHubEventHandler, _create_wyoming_info
 from src.tts.data_storage import InMemoryDataStorage
 from src.tts.middleware import ResolveLanguageMiddleware
-from src.tts.models import ENGINE_REPO_URLS, EngineType, PredefinedData, TtsResult
+from src.tts.models import EngineType, PredefinedData, TtsResult
 from tests.helpers import (
     FakeDataStorage,
     FakeTtsEngine,
@@ -251,13 +251,23 @@ class TestDescribe:
         assert attribution.name != SERVICE_NAME
         assert attribution.name != __metadata__["name"]
 
-    @pytest.mark.parametrize("engine_type", list(EngineType))
-    async def test_a_voice_is_credited_to_the_engine_family_that_built_it(self, engine_type):
+    @pytest.mark.parametrize(
+        ("engine_type", "expected_url"),
+        [
+            (EngineType.PROXY, ""),
+            (EngineType.SILERO, "https://github.com/snakers4/silero-models"),
+            (EngineType.QWEN3, "https://github.com/QwenLM/Qwen3-TTS"),
+        ],
+    )
+    async def test_a_voice_is_credited_to_the_engine_family_that_built_it(
+        self, engine_type, expected_url
+    ):
         """Both halves of the credit: which family, and where to find it.
 
-        Parametrised over every family rather than checked once for Silero, because a
-        hardcoded pair naming one engine satisfies any test that only asks about that
-        engine — which is exactly what was advertised before.
+        Every family rather than checked once for Silero, because a hardcoded pair
+        naming one engine satisfies any test that only asks about that engine — which
+        is exactly what was advertised before. The URLs are pinned independently of
+        `ENGINE_REPO_URLS`, so a swapped or wrong entry cannot pass.
         """
         client = WyomingClient()
         storage = InMemoryDataStorage(
@@ -271,7 +281,42 @@ class TestDescribe:
 
         attribution = Info.from_event(events[0]).tts[0].voices[0].attribution
         assert attribution.name == engine_type.value
-        assert attribution.url == ENGINE_REPO_URLS[engine_type]
+        assert attribution.url == expected_url
+
+    async def test_a_proxy_voice_advertises_present_attribution_with_empty_url(self):
+        """A Proxy Voice's attribution is present, named `proxy`, with no URL.
+
+        Proxy has no provider-independent attribution URL because its provider is
+        chosen per Model Info. The rest of the advertisement — name, description,
+        languages, version, installed — is unchanged, and synthesis is untouched.
+        """
+        client = WyomingClient()
+        voice_id = f"{MODEL_ID}-alloy"
+        storage = InMemoryDataStorage(
+            PredefinedData(
+                models=(
+                    make_model_info(id=MODEL_ID, engine_type=EngineType.PROXY, languages=("en",)),
+                ),
+                voices=(make_voice(voice_id=voice_id, name="alloy", model=MODEL_ID),),
+            ),
+        )
+        handler = make_handler(client, storage=storage)
+
+        events = await client.send(handler, Describe().event())
+
+        voice = Info.from_event(events[0]).tts[0].voices[0]
+        assert voice.attribution is not None
+        assert voice.attribution.name == "proxy"
+        assert voice.attribution.url == ""
+        assert voice.name == voice_id
+        assert voice.description == "alloy"
+        assert voice.installed is True
+        assert voice.languages == ["en"]
+        assert voice.version is None
+
+        synthesized = await client.send(handler, synthesize_event(voice_id=voice_id, text="hello"))
+        assert synthesized[0].type == "audio-start"
+        assert synthesized[-1].type == "audio-stop"
 
     async def test_two_engine_families_are_credited_differently(self):
         """The credit follows the Model Info the Voice belongs to, not the server's."""
@@ -300,8 +345,8 @@ class TestDescribe:
             for voice in Info.from_event(events[0]).tts[0].voices
         }
         assert credits == {
-            f"{MODEL_ID}-aidar": ("silero", ENGINE_REPO_URLS[EngineType.SILERO]),
-            f"{OTHER_MODEL_ID}-vivian": ("qwen3", ENGINE_REPO_URLS[EngineType.QWEN3]),
+            f"{MODEL_ID}-aidar": ("silero", "https://github.com/snakers4/silero-models"),
+            f"{OTHER_MODEL_ID}-vivian": ("qwen3", "https://github.com/QwenLM/Qwen3-TTS"),
         }
 
     async def test_a_voice_whose_model_info_is_gone_is_refused_by_name(self):
@@ -752,3 +797,31 @@ class TestStreaming:
 
         assert events[0].type == "audio-start"
         assert engine.synthesized_texts == ["hello"]
+
+
+class TestEngineTypeRepoUrls:
+    """Every TTS Engine family says where it comes from."""
+
+    def test_every_family_has_an_attribution_url_entry(self):
+        """A family declared without an entry could only ever be advertised uncredited.
+
+        An empty string is a deliberate no-URL attribution, not a missing entry.
+        """
+        assert set(ENGINE_REPO_URLS) == set(EngineType)
+
+    @pytest.mark.parametrize(
+        ("engine_type", "expected_url"),
+        [
+            (EngineType.PROXY, ""),
+            (EngineType.SILERO, "https://github.com/snakers4/silero-models"),
+            (EngineType.QWEN3, "https://github.com/QwenLM/Qwen3-TTS"),
+        ],
+    )
+    def test_a_family_points_at_its_attribution_url(self, engine_type, expected_url):
+        """Pins what each URL *is*, not merely that one was written down.
+
+        Without independently pinned expected values, tests reading `ENGINE_REPO_URLS`
+        prove only that the handler reads the mapping: swapping one family's URL for
+        another's would leave them green, and every client would follow the wrong link.
+        """
+        assert ENGINE_REPO_URLS[engine_type] == expected_url

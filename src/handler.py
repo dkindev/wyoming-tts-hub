@@ -16,7 +16,20 @@ from wyoming.tts import (
 from src import PROJECT_NAME, __metadata__, __project_urls__
 from src.tts.data_storage import DataStorage
 from src.tts.engine_hub import TtsEngineHub
-from src.tts.models import ENGINE_REPO_URLS, TextFormat
+from src.tts.models import EngineType, TextFormat
+
+ENGINE_REPO_URLS: dict[EngineType, str] = {
+    EngineType.SILERO: "https://github.com/snakers4/silero-models",
+    EngineType.QWEN3: "https://github.com/QwenLM/Qwen3-TTS",
+    EngineType.PROXY: "",
+}
+"""Where a Voice's attribution URL comes from, keyed by TTS Engine family.
+
+Silero and Qwen3 point at their upstream projects. Proxy has no
+provider-independent attribution URL because its provider is chosen per Model
+Info, so a Proxy Voice advertises an empty URL; its attribution name remains
+`proxy`. A Proxy Model Info's own provider is not attributed here.
+"""
 
 
 def _create_wyoming_info(data_storage: DataStorage, service_name: str, streaming: bool) -> Info:
