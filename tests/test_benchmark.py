@@ -239,23 +239,35 @@ class TestCounters:
         assert len(frames) > engine.chunks, "each Chunk should reach the client as many Frames"
 
 
-class TestTorchBackendWiring:
-    """The benchmark gates torch setup exactly as production startup does."""
+class TestBenchmarkStackWiring:
+    """The benchmark mirrors startup: build the catalogue, then configure torch."""
 
     @staticmethod
     def build(settings, monkeypatch):
-        """Construct BenchmarkStack with everything except the torch gate stubbed."""
-        setup_calls = []
+        """Construct BenchmarkStack with the wiring recorded and everything else stubbed."""
+        built_data = PredefinedData(models=(), voices=())
+        recorded = {"setup": [], "builder": [], "storage": [], "built_data": built_data}
 
+        class FakeBuilder:
+            def __init__(self, settings):
+                recorded["builder"].append(settings)
+
+            def build(self):
+                return built_data
+
+        monkeypatch.setattr(benchmark_sample, "PredefinedConfigDataBuilder", FakeBuilder)
         monkeypatch.setattr(
-            benchmark_sample, "setup_torch_backend", lambda settings: setup_calls.append(settings)
+            benchmark_sample,
+            "setup_torch_backend",
+            lambda settings: recorded["setup"].append(settings),
+        )
+        monkeypatch.setattr(
+            benchmark_sample,
+            "InMemoryDataStorage",
+            lambda predefined: recorded["storage"].append(predefined) or object(),
         )
         monkeypatch.setattr(
             benchmark_sample, "InstrumentedTtsEngineFactory", lambda **kwargs: object()
-        )
-        monkeypatch.setattr(benchmark_sample, "InMemoryDataStorage", lambda predefined: object())
-        monkeypatch.setattr(
-            benchmark_sample, "config_to_predefined_data", lambda models, prompts=None: None
         )
         monkeypatch.setattr(benchmark_sample, "create_openai_client", lambda settings: None)
 
@@ -276,7 +288,21 @@ class TestTorchBackendWiring:
         monkeypatch.setattr(benchmark_sample, "SentenceRecorder", unittest.mock.MagicMock())
 
         benchmark_sample.BenchmarkStack(settings)
-        return setup_calls
+        return recorded
+
+    def test_data_storage_is_initialized_from_the_builder_result(self, monkeypatch):
+        """The benchmark indexes the exact Predefined Data build() returned."""
+        recorded = self.build(Settings(_env_file=None), monkeypatch)
+
+        assert recorded["storage"] == [recorded["built_data"]]
+
+    def test_the_builder_receives_the_benchmarked_settings(self, monkeypatch):
+        """The benchmark builds from the same Settings it wires the rest of the stack from."""
+        settings = Settings(_env_file=None)
+
+        recorded = self.build(settings, monkeypatch)
+
+        assert recorded["builder"] == [settings]
 
     def test_an_enabled_torch_model_runs_torch_setup(self, monkeypatch):
         settings = Settings(
@@ -284,9 +310,9 @@ class TestTorchBackendWiring:
             _env_file=None,
         )
 
-        calls = self.build(settings, monkeypatch)
+        recorded = self.build(settings, monkeypatch)
 
-        assert calls == [settings.torch]
+        assert recorded["setup"] == [settings.torch]
 
     def test_a_proxy_only_instance_never_runs_torch_setup(self, monkeypatch):
         settings = Settings(
@@ -300,7 +326,7 @@ class TestTorchBackendWiring:
             _env_file=None,
         )
 
-        assert self.build(settings, monkeypatch) == []
+        assert self.build(settings, monkeypatch)["setup"] == []
 
     def test_an_all_disabled_instance_never_runs_torch_setup(self, monkeypatch):
         settings = Settings(
@@ -308,4 +334,4 @@ class TestTorchBackendWiring:
             _env_file=None,
         )
 
-        assert self.build(settings, monkeypatch) == []
+        assert self.build(settings, monkeypatch)["setup"] == []

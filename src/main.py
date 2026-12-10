@@ -13,11 +13,11 @@ from src.config import (
     OpenAiSettings,
     Settings,
     TorchSettings,
-    config_to_predefined_data,
     get_settings,
 )
 from src.handler import TtsEngineHubEventHandler
 from src.logger import setup_logging
+from src.predefined_data import PredefinedConfigDataBuilder
 from src.tts.data_storage import DataStorage, InMemoryDataStorage
 from src.tts.engine_factory import TtsEngineFactory
 from src.tts.engine_hub import TtsEngineHub
@@ -200,13 +200,14 @@ async def main():
 
     validate_proxy_config(settings)
 
+    data_storage = InMemoryDataStorage(PredefinedConfigDataBuilder(settings).build())
+
     if settings.requires_backend(BackendType.TORCH):
         setup_torch_backend(settings.torch)
 
     server = AsyncServer.from_uri(settings.uri)
 
     normalization_client = create_openai_client(settings.normalization.openai)
-    data_storage = InMemoryDataStorage(config_to_predefined_data(settings.models, settings.prompts))
     validate_prompt_references(settings, data_storage)
     warn_unreachable_prompts(settings.normalization, data_storage)
     engine_manager = TtsEngineManager(

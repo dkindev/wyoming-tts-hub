@@ -34,7 +34,14 @@ from src.main import (
     warn_unreachable_prompts,
 )
 from src.tts.data_storage import InMemoryDataStorage
-from src.tts.models import BackendType, NormalizationType, Prompt, TextFormat, VoiceNormalization
+from src.tts.models import (
+    BackendType,
+    NormalizationType,
+    PredefinedData,
+    Prompt,
+    TextFormat,
+    VoiceNormalization,
+)
 from tests.helpers import FakeDataStorage, make_model_info
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -747,6 +754,81 @@ class TestStartupPromptTranslation:
         )
 
 
+class TestPredefinedDataBuilderWiring:
+    """Startup obtains the served catalogue only through the builder."""
+
+    @staticmethod
+    async def start(settings, monkeypatch, *, built_data):
+        """Run main() with the builder and storage recorded and the rest stubbed."""
+        monkeypatch.setattr(main_module, "get_settings", lambda: settings)
+        monkeypatch.setattr(main_module, "validate_proxy_config", lambda settings: None)
+        monkeypatch.setattr(main_module, "create_openai_client", lambda settings: None)
+        monkeypatch.setattr(main_module, "validate_prompt_references", lambda s, d: None)
+        monkeypatch.setattr(main_module, "warn_unreachable_prompts", lambda s, d: None)
+
+        constructed_with = []
+
+        class RecordingBuilder:
+            def __init__(self, settings):
+                constructed_with.append(settings)
+
+            def build(self):
+                return built_data
+
+        monkeypatch.setattr(main_module, "PredefinedConfigDataBuilder", RecordingBuilder)
+
+        storage_inputs = []
+
+        def make_storage(predefined):
+            storage_inputs.append(predefined)
+            return FakeDataStorage()
+
+        monkeypatch.setattr(main_module, "InMemoryDataStorage", make_storage)
+
+        class FakeServer:
+            async def run(self, client_factory):
+                return None
+
+        monkeypatch.setattr(main_module.AsyncServer, "from_uri", lambda uri: FakeServer())
+
+        class FakeEngineManager:
+            def __init__(self, **kwargs):
+                pass
+
+            async def warmup(self):
+                return None
+
+            async def close(self):
+                return None
+
+        monkeypatch.setattr(main_module, "TtsEngineManager", FakeEngineManager)
+        monkeypatch.setattr(main_module, "TtsEngineHub", lambda **kwargs: object())
+
+        await main_module.main()
+        return constructed_with, storage_inputs
+
+    @pytest.mark.asyncio
+    async def test_data_storage_is_initialized_from_the_builder_result(self, monkeypatch):
+        """The storage indexes exactly the Predefined Data build() returned."""
+        built_data = PredefinedData(models=(make_model_info(id="built"),), voices=())
+        settings = Settings(zeroconf="", _env_file=None)
+
+        _, storage_inputs = await self.start(settings, monkeypatch, built_data=built_data)
+
+        assert storage_inputs == [built_data]
+
+    @pytest.mark.asyncio
+    async def test_the_builder_receives_the_instance_settings(self, monkeypatch):
+        """Startup builds from the whole Settings, not a hand-picked pair of blocks."""
+        settings = Settings(zeroconf="", _env_file=None)
+
+        constructed_with, _ = await self.start(
+            settings, monkeypatch, built_data=PredefinedData(models=(), voices=())
+        )
+
+        assert constructed_with == [settings]
+
+
 class TestEngineManagerWiring:
     """Startup hands no server-wide backend to the Engine Manager."""
 
@@ -1149,11 +1231,16 @@ class TestTorchBackendWiring:
 
         monkeypatch.setattr(main_module.AsyncServer, "from_uri", from_uri)
 
-        def prepare_config(models, prompts=None):
-            events.append(("config", None))
-            return None
+        def make_builder(settings):
+            events.append(("build", None))
 
-        monkeypatch.setattr(main_module, "config_to_predefined_data", prepare_config)
+            class FakeBuilder:
+                def build(self):
+                    return None
+
+            return FakeBuilder()
+
+        monkeypatch.setattr(main_module, "PredefinedConfigDataBuilder", make_builder)
 
         def make_storage(predefined):
             events.append(("storage", None))
@@ -1191,19 +1278,18 @@ class TestTorchBackendWiring:
         assert setups == [settings.torch]
 
     @pytest.mark.asyncio
-    async def test_torch_setup_precedes_server_bind_and_configuration_and_domain_data(
-        self, monkeypatch
-    ):
-        """Torch is ready before the server binds and before anything is integrated."""
+    async def test_configuration_precedes_torch_setup_and_server_bind(self, monkeypatch):
+        """The catalogue is assembled before torch is configured and the server binds."""
         events: list[tuple[str, object]] = []
 
         order = await self.start(self.torch_settings(), monkeypatch, events)
 
+        build_at = order.index("build")
         setup_at = order.index("setup_torch_backend")
+        assert build_at < order.index("storage")
+        assert build_at < setup_at
         assert setup_at < order.index("server_bind")
         assert setup_at < order.index("server_run")
-        assert setup_at < order.index("config")
-        assert setup_at < order.index("storage")
 
     @pytest.mark.asyncio
     async def test_an_all_disabled_startup_never_runs_torch_setup(self, monkeypatch):

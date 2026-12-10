@@ -29,10 +29,11 @@ from wyoming.error import Error
 from wyoming.server import AsyncServer, AsyncTcpServer
 from wyoming.tts import Synthesize, SynthesizeVoice
 
-from src.config import Settings, config_to_predefined_data, get_settings
+from src.config import Settings, get_settings
 from src.handler import TtsEngineHubEventHandler
 from src.logger import setup_logging
 from src.main import create_openai_client, setup_torch_backend
+from src.predefined_data import PredefinedConfigDataBuilder
 from src.tts.data_storage import InMemoryDataStorage
 from src.tts.engine import TtsEngine
 from src.tts.engine_factory import TtsEngineFactory
@@ -292,6 +293,8 @@ class BenchmarkStack:
     """The real server wiring, plus the instrumentation this benchmark needs."""
 
     def __init__(self, settings: Settings):
+        self.data_storage = InMemoryDataStorage(PredefinedConfigDataBuilder(settings).build())
+
         if settings.requires_backend(BackendType.TORCH):
             setup_torch_backend(settings.torch)
 
@@ -299,9 +302,6 @@ class BenchmarkStack:
         self.engines = InstrumentedTtsEngineFactory(settings=settings)
         self.normalization_client = create_openai_client(settings.normalization.openai)
 
-        self.data_storage = InMemoryDataStorage(
-            config_to_predefined_data(settings.models, settings.prompts)
-        )
         self.engine_manager = TtsEngineManager(
             cache_half_life_seconds=settings.cache_half_life,
             cache_capacity=settings.max_models,
