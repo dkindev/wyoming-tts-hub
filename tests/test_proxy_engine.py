@@ -53,6 +53,7 @@ def settings_from_yaml(tmp_path, monkeypatch, body: str) -> Settings:
 class TestProxyConfigReachesTheDomain:
     def test_a_proxy_models_config_is_carried_into_the_model_info(self, tmp_path, monkeypatch):
         """The base URL and named key variable survive configuration and storage."""
+        monkeypatch.setenv(KEY_VARIABLE, "sk-provider-key")
         settings = settings_from_yaml(tmp_path, monkeypatch, PROXY_MODEL)
         storage = InMemoryDataStorage(PredefinedConfigDataBuilder(settings).build())
 

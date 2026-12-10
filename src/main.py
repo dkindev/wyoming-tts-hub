@@ -1,8 +1,6 @@
 import asyncio
-import os
 import signal
 from functools import partial
-from urllib.parse import urlparse
 
 from loguru import logger
 from openai import AsyncOpenAI
@@ -28,7 +26,7 @@ from src.tts.middleware import (
     ResolveLanguageMiddleware,
     SplitSentencesMiddleware,
 )
-from src.tts.models import BackendType, EngineType
+from src.tts.models import BackendType
 from src.tts.preprocessing import (
     TextNormalizerFactory,
     TextSentencizerFactory,
@@ -141,64 +139,11 @@ def validate_prompt_references(settings: Settings, data_storage: DataStorage) ->
         raise ValueError("Undeclared prompt id(s): " + "; ".join(sorted(offenders)))
 
 
-def validate_proxy_config(settings: Settings) -> None:
-    """Refuse an enabled Proxy Model Info whose proxy configuration is unusable.
-
-    The checks stay inside the proxy configuration: `proxy_config` must be present,
-    its `base_url` must be a non-blank http(s) URL, its `api_key_env` must name a
-    process environment variable holding a non-empty value, and `upstream_id` must
-    be declared rather than inherited from the local id. The key comes only from
-    `os.environ` — no `.env` lookup and no conventional provider variable — because
-    a model names its own variable explicitly.
-
-    Every offender is reported in one error naming its Model Info and field, so an
-    operator fixing a configuration sees all of it at once. Disabled entries stay
-    inert. SSML support, `proxy_config` on other families and family/backend
-    compatibility are left to the checks that already handle them later.
-    """
-    offenders: list[str] = []
-    for model_id, model in settings.models.items():
-        if not model.enabled or model.engine_type is not EngineType.PROXY:
-            continue
-
-        if model.proxy_config is None:
-            offenders.append(f"Model '{model_id}' proxy_config: is required by a Proxy Model Info")
-        else:
-            base_url = (model.proxy_config.base_url or "").strip()
-            parsed = urlparse(base_url)
-            if parsed.scheme not in ("http", "https") or not parsed.netloc:
-                offenders.append(
-                    f"Model '{model_id}' base_url: '{model.proxy_config.base_url}' "
-                    "is not a non-blank http(s) URL"
-                )
-
-            variable = model.proxy_config.api_key_env or ""
-            if not variable.strip():
-                offenders.append(
-                    f"Model '{model_id}' api_key_env: must name an environment variable"
-                )
-            elif not os.environ.get(variable, "").strip():
-                offenders.append(
-                    f"Model '{model_id}' api_key_env: names '{variable}', which is unset or "
-                    "empty in the process environment"
-                )
-
-        if not (model.upstream_id or "").strip():
-            offenders.append(
-                f"Model '{model_id}' upstream_id: must be declared, not inherited from the id"
-            )
-
-    if offenders:
-        raise ValueError("Invalid proxy Model Info(s): " + "; ".join(offenders))
-
-
 async def main():
     settings = get_settings()
 
     if settings.env_type == "development":
         logger.debug(settings)
-
-    validate_proxy_config(settings)
 
     data_storage = InMemoryDataStorage(PredefinedConfigDataBuilder(settings).build())
 
