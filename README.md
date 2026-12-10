@@ -98,8 +98,7 @@ See `config.yml` for full configuration reference with all fields, CLI argument 
 ## Voice and Model Configuration
 
 Models and Voices are declared in one place: the top-level `models:` block of
-`config.yml`. The server reads no second data file, and an absent block serves
-nothing. Like `prompts`, this block has no CLI flag — set it in `config.yml`.
+`config.yml`. Like `prompts`, this block has no CLI flag — set it in `config.yml`.
 
 ### Models
 
