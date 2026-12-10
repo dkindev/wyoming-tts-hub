@@ -34,8 +34,9 @@ from wyoming.tts import (
     SynthesizeVoice,
 )
 
-from src.config import Settings, SileroSettings, config_to_predefined_data
+from src.config import Settings, SileroSettings
 from src.handler import TtsEngineHubEventHandler
+from src.predefined_data import PredefinedConfigDataBuilder
 from src.tts.data_storage import InMemoryDataStorage
 from src.tts.engine import TtsEngine
 from src.tts.engine_factory import TtsEngineFactory
@@ -233,7 +234,7 @@ def make_settings(absent_config_path: Path) -> Settings:
 
 async def synthesize_and_read(settings: Settings) -> StreamedRequest:
     """Synthesize `TEXT` through the real wiring and read back what a client would."""
-    storage = InMemoryDataStorage(config_to_predefined_data(settings.models, settings.prompts))
+    storage = InMemoryDataStorage(PredefinedConfigDataBuilder(settings).build())
     factory = RecordingTtsEngineFactory(settings=settings)
     engine_manager = TtsEngineManager(
         cache_half_life_seconds=settings.cache_half_life,

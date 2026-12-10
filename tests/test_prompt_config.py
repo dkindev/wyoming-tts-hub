@@ -1,12 +1,13 @@
 """The `prompts` registry in config.yml becomes domain Prompts for the storage."""
 
-from src.config import Settings, config_to_predefined_data
+from src.config import Settings
+from src.predefined_data import PredefinedConfigDataBuilder
 from src.tts.data_storage import InMemoryDataStorage
 
 
 def storage_from_settings(settings: Settings) -> InMemoryDataStorage:
     """Build the storage the server builds from the same settings."""
-    return InMemoryDataStorage(config_to_predefined_data(settings.models, settings.prompts))
+    return InMemoryDataStorage(PredefinedConfigDataBuilder(settings).build())
 
 
 class TestTranslatingThePromptsRegistry:

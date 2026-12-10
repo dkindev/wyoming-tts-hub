@@ -24,7 +24,6 @@ from src.config import (
     Settings,
     TextFormatNormalizationSettings,
     TorchSettings,
-    config_to_predefined_data,
 )
 from src.main import (
     create_openai_client,
@@ -33,6 +32,7 @@ from src.main import (
     validate_proxy_config,
     warn_unreachable_prompts,
 )
+from src.predefined_data import PredefinedConfigDataBuilder
 from src.tts.data_storage import InMemoryDataStorage
 from src.tts.models import (
     BackendType,
@@ -271,7 +271,7 @@ class TestValidatePromptReferences:
             registry={"ru_text": PromptConfig(text="t", model="m")},
             text={"ru": "ru_text"},
         )
-        storage = InMemoryDataStorage(config_to_predefined_data(settings.models, settings.prompts))
+        storage = InMemoryDataStorage(PredefinedConfigDataBuilder(settings).build())
 
         assert validate_prompt_references(settings, storage) is None
 

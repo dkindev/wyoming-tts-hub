@@ -12,7 +12,8 @@ import httpx
 import pytest
 from openai import APIError
 
-from src.config import Settings, config_to_predefined_data
+from src.config import Settings
+from src.predefined_data import PredefinedConfigDataBuilder
 from src.tts.data_storage import InMemoryDataStorage
 from src.tts.engine_factory import TtsEngineFactory
 from src.tts.models import BackendType, EngineType, ModelInfo, ProxyConfig, TextFormat
@@ -53,7 +54,7 @@ class TestProxyConfigReachesTheDomain:
     def test_a_proxy_models_config_is_carried_into_the_model_info(self, tmp_path, monkeypatch):
         """The base URL and named key variable survive configuration and storage."""
         settings = settings_from_yaml(tmp_path, monkeypatch, PROXY_MODEL)
-        storage = InMemoryDataStorage(config_to_predefined_data(settings.models))
+        storage = InMemoryDataStorage(PredefinedConfigDataBuilder(settings).build())
 
         model_info = storage.get_model_info(MODEL_ID)
         assert model_info is not None
