@@ -51,6 +51,12 @@ _Avoid_: model id, remote id (when meaning the local identity)
 A **Model Info** that the running instance serves.
 _Avoid_: Active Model Info, loaded model, warmed-up model
 
+**Predefined Data**:
+The immutable, startup-validated catalogue of **Model Infos**, **Voices**,
+**VoiceNormalizations** and **Prompts** an instance serves, assembled from
+configuration and infrastructure. It is not the configuration itself and not the
+storage that indexes it.
+
 ### Voices
 
 **Speaker**:
