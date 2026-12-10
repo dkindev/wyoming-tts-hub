@@ -705,6 +705,6 @@ def config_to_predefined_data(
     return PredefinedData(
         models=model_infos,
         voices=voices,
-        voice_normalizations=voice_normalizations or None,
+        voice_normalizations=voice_normalizations,
         prompts=prompt_values,
     )

@@ -420,7 +420,11 @@ class TestPredefinedData:
 
     def test_predefined_data_defaults_to_no_prompts(self):
         """A PredefinedData that declares no Prompts carries none."""
-        assert PredefinedData(models=(), voices=()).prompts is None
+        assert PredefinedData(models=(), voices=()).prompts == ()
+
+    def test_predefined_data_defaults_to_no_voice_normalizations(self):
+        """A PredefinedData that declares no VoiceNormalizations carries none."""
+        assert PredefinedData(models=(), voices=()).voice_normalizations == ()
 
     def test_predefined_data_has_a_tuple_of_models_and_voices(self):
         """PredefinedData holds an immutable snapshot of its Models and Voices."""
@@ -440,7 +444,7 @@ class TestPredefinedData:
         assert isinstance(data.voices, tuple)
 
     def test_predefined_data_carries_a_tuple_of_normalizations(self):
-        """The optional normalization collection is a tuple too, when present."""
+        """The normalization collection is a tuple too."""
         normalizations = (
             VoiceNormalization(
                 voice_id="v5_6_ru-aidar",

@@ -89,8 +89,8 @@ class Voice:
 class PredefinedData:
     models: tuple[ModelInfo, ...]
     voices: tuple[Voice, ...]
-    voice_normalizations: tuple[VoiceNormalization, ...] | None = None
-    prompts: tuple[Prompt, ...] | None = None
+    voice_normalizations: tuple[VoiceNormalization, ...] = ()
+    prompts: tuple[Prompt, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -49,9 +49,9 @@ class InMemoryDataStorage(DataStorage):
         self._voices_by_id: dict[str, Voice] = {voice.id: voice for voice in data.voices}
         self._voice_normalizations: dict[str, VoiceNormalization] = {
             f"{vn.voice_id}__{vn.text_format.value}__{vn.language}": vn
-            for vn in (data.voice_normalizations or ())
+            for vn in data.voice_normalizations
         }
-        self._prompts: dict[str, Prompt] = {prompt.id: prompt for prompt in (data.prompts or ())}
+        self._prompts: dict[str, Prompt] = {prompt.id: prompt for prompt in data.prompts}
 
     def get_voices(self) -> tuple[Voice, ...]:
         return tuple(self._voices_by_id.values())
