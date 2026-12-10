@@ -38,6 +38,13 @@ _UNREACHABLE_PROMPT_MESSAGE = (
     "region suffix."
 )
 
+_UNDECLARED_LANGUAGE_MESSAGE = (
+    "Voice '{voice_id}' has a VoiceNormalization for Language '{language}', "
+    "which Model Info '{model_id}' does not declare, so it can never be selected "
+    "because a request's Language is validated against the Model Info. "
+    "Declared Languages: {declared}"
+)
+
 
 def _voice_id(model_id: str, voice_name: str) -> str:
     """The id a Voice on this Model Info is addressed by."""
@@ -58,8 +65,16 @@ def _enabled_models(
 
 def _voice_normalizations(
     served: tuple[tuple[str, ModelConfig], ...],
+    text_format_offenders: list[str],
 ) -> Iterator[VoiceNormalization]:
-    """Yield the VoiceNormalizations declared by Enabled Model Infos' Voices."""
+    """Yield the VoiceNormalizations declared by Enabled Model Infos' Voices.
+
+    A key naming no Text Format can never produce a VoiceNormalization; it is
+    collected into `text_format_offenders`, naming the Model Info, Voice,
+    Language and key, rather than silently dropped. Such keys are not checked on
+    disabled Model Infos, which contribute nothing.
+    """
+    valid_text_format_keys = ", ".join(text_format.value for text_format in TextFormat)
     for model_id, model in served:
         for voice in model.voices:
             voice_id = _voice_id(model_id, voice.name)
@@ -68,6 +83,11 @@ def _voice_normalizations(
                     try:
                         text_format = TextFormat(text_format_str)
                     except ValueError:
+                        text_format_offenders.append(
+                            f"Model '{model_id}' Voice '{voice.name}' "
+                            f"Language '{language}' key '{text_format_str}': "
+                            f"unknown text format key; valid keys are: {valid_text_format_keys}"
+                        )
                         continue
 
                     yield VoiceNormalization(
@@ -78,6 +98,76 @@ def _voice_normalizations(
                         enabled=declared.enabled,
                         prompt_id=declared.prompt_id,
                     )
+
+
+def _duplicate_voice_id_offenders(voices: tuple[Voice, ...]) -> list[str]:
+    """Every Voice id derived by two served Voices, naming both declarations.
+
+    A Voice id is `<model id>-<voice name>`; a collision would silently
+    overwrite one Voice with the other. Only served Voices are considered; a
+    disabled Model Info contributes none.
+    """
+    declaring: dict[str, tuple[str, str]] = {}
+    offenders: list[str] = []
+    for voice in voices:
+        first = declaring.get(voice.id)
+        if first is None:
+            declaring[voice.id] = (voice.model_id, voice.name)
+            continue
+
+        first_model, first_voice = first
+        offenders.append(
+            f"Voice id '{voice.id}' is derived by both "
+            f"Model '{first_model}' Voice '{first_voice}' and "
+            f"Model '{voice.model_id}' Voice '{voice.name}'"
+        )
+
+    return offenders
+
+
+def _undeclared_language_warnings(
+    served: tuple[tuple[str, ModelConfig], ...],
+    voice_normalizations: tuple[VoiceNormalization, ...],
+) -> list[_DeferredWarning]:
+    """Served VoiceNormalizations naming a Language their Model Info does not declare.
+
+    Such an override can never be selected: a request's Language is validated
+    against the Model Info, which advertises only its declared Languages. One
+    warning per Voice and Language. Only served Model Infos are consulted.
+    """
+    voice_to_model: dict[str, tuple[str, ModelConfig]] = {
+        _voice_id(model_id, voice.name): (model_id, model)
+        for model_id, model in served
+        for voice in model.voices
+    }
+
+    warnings: list[_DeferredWarning] = []
+    checked: set[tuple[str, str]] = set()
+    for voice_normalization in voice_normalizations:
+        key = (voice_normalization.voice_id, voice_normalization.language)
+        if key in checked:
+            continue
+        checked.add(key)
+
+        voice_id = voice_normalization.voice_id
+        language = voice_normalization.language
+        model_id, model = voice_to_model[voice_id]
+        if language in model.languages:
+            continue
+
+        warnings.append(
+            (
+                _UNDECLARED_LANGUAGE_MESSAGE,
+                {
+                    "voice_id": voice_id,
+                    "model_id": model_id,
+                    "language": language,
+                    "declared": ", ".join(model.languages),
+                },
+            )
+        )
+
+    return warnings
 
 
 def _normalization_formats(
@@ -247,11 +337,13 @@ class PredefinedConfigDataBuilder:
         """The Predefined Data these Settings declare, with disabled entries dropped.
 
         Every fatal startup check lives here. Every offender across every
-        enabled Model Info — an unusable Proxy configuration, a reference to a
-        Prompt no assembled Prompt is keyed by — is reported in one aggregated
-        error naming every offender at once; disabled entries are inert. No
-        warning is emitted until every fatal check has passed: all warnings are
-        collected during assembly and emitted only by a successful build.
+        enabled Model Info — a Voice id derived by two served Voices, an unknown
+        Text Format key under a served Voice, an unusable Proxy configuration, a
+        reference to a Prompt no assembled Prompt is keyed by — is reported in
+        one aggregated error naming every offender at once; disabled entries are
+        inert. No warning is emitted until every fatal check has passed: all
+        warnings are collected during assembly and emitted only by a successful
+        build.
         """
         # Materialised once: every collection below is built from this one view
         # of the Enabled Model Infos. Warnings are collected, not emitted.
@@ -275,7 +367,8 @@ class PredefinedConfigDataBuilder:
             for voice in model.voices
         )
 
-        voice_normalizations = tuple(_voice_normalizations(served))
+        text_format_offenders: list[str] = []
+        voice_normalizations = tuple(_voice_normalizations(served, text_format_offenders))
 
         prompt_values = tuple(
             Prompt(id=prompt_id, text=prompt.text, model=prompt.model)
@@ -295,16 +388,27 @@ class PredefinedConfigDataBuilder:
             voice_normalizations=voice_normalizations,
             prompts=prompt_values,
         )
-        offenders = proxy_offenders + prompt_offenders
+        duplicate_voice_id_offenders = _duplicate_voice_id_offenders(voices)
+        offenders = (
+            duplicate_voice_id_offenders
+            + text_format_offenders
+            + proxy_offenders
+            + prompt_offenders
+        )
         if offenders:
-            if proxy_offenders and not prompt_offenders:
+            if proxy_offenders and not (
+                duplicate_voice_id_offenders or text_format_offenders or prompt_offenders
+            ):
                 heading = "Invalid proxy Model Info(s): "
-            elif prompt_offenders and not proxy_offenders:
+            elif prompt_offenders and not (
+                duplicate_voice_id_offenders or text_format_offenders or proxy_offenders
+            ):
                 heading = "Undeclared prompt id(s): "
             else:
                 heading = "Invalid configuration: "
             raise ValueError(heading + "; ".join(sorted(offenders)))
 
+        warnings.extend(_undeclared_language_warnings(served, voice_normalizations))
         warnings.extend(_unreachable_prompt_warnings(normalization, served))
 
         for message, kwargs in warnings:

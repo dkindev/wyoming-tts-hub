@@ -586,6 +586,14 @@ class TestProxyValidation:
         assert "proxy_model" in message
         assert "upstream_id" in message
 
+    def test_a_proxy_only_failure_keeps_its_heading(self, monkeypatch):
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+
+        with pytest.raises(ValueError) as exc_info:
+            build(proxy_settings(model={"proxy_config": None}))
+
+        assert str(exc_info.value).startswith("Invalid proxy Model Info(s): ")
+
     def test_every_fault_is_reported_in_one_error(self, monkeypatch):
         """An operator fixing a configuration sees every Model Info and field at once."""
         monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
@@ -710,6 +718,12 @@ class TestPromptValidation:
         data = build(make_settings(models=served_model_with_normalization(openai_override(None))))
 
         assert data is not None
+
+    def test_a_prompt_only_failure_keeps_its_heading(self):
+        with pytest.raises(ValueError) as exc_info:
+            build(make_settings(normalization={"text": {"prompts": {"ru": "ghost"}}}))
+
+        assert str(exc_info.value).startswith("Undeclared prompt id(s): ")
 
     def test_a_dangling_server_wide_reference_fails_startup_and_names_where_it_sits(self):
         with pytest.raises(ValueError) as exc_info:
@@ -981,6 +995,327 @@ class TestUnreachablePrompts:
         warning = self.build_capturing_warnings(settings)
 
         assert self.unreachable_calls(warning) == []
+
+
+class TestDuplicateVoiceIds:
+    """Two served Models deriving the same Voice id would silently overwrite.
+
+    A Voice id is `<model id>-<voice name>`; a collision across served Model
+    Infos would make one Voice shadow the other in discovery and synthesis.
+    A disabled Model Info contributes no Voice, so it cannot collide.
+    """
+
+    def test_two_served_models_deriving_the_same_voice_id_fails_naming_id_and_both_declarations(
+        self,
+    ):
+        settings = make_settings(
+            models={
+                "a": {
+                    "engine_type": "silero",
+                    "languages": ["ru"],
+                    "voices": [{"name": "b-c"}],
+                },
+                "a-b": {
+                    "engine_type": "silero",
+                    "languages": ["ru"],
+                    "voices": [{"name": "c"}],
+                },
+            }
+        )
+
+        with pytest.raises(ValueError) as exc_info:
+            build(settings)
+
+        message = str(exc_info.value)
+        for expected in (
+            "a-b-c",  # the shared Voice id
+            "Model 'a'",
+            "Voice 'b-c'",
+            "Model 'a-b'",
+            "Voice 'c'",
+        ):
+            assert expected in message, f"{expected} missing from: {message}"
+
+    def test_a_disabled_model_does_not_collide_with_a_served_voice_id(self):
+        settings = make_settings(
+            models={
+                "a": {
+                    "engine_type": "silero",
+                    "languages": ["ru"],
+                    "voices": [{"name": "b-c"}],
+                },
+                "a-b": {
+                    "engine_type": "silero",
+                    "languages": ["ru"],
+                    "enabled": False,
+                    "voices": [{"name": "c"}],
+                },
+            }
+        )
+
+        data = build(settings)
+
+        assert [voice.id for voice in data.voices] == ["a-b-c"]
+
+    def test_the_duplicate_voice_id_fault_aggregates_with_every_other_startup_fault(
+        self, monkeypatch
+    ):
+        """One startup error names every fatal check, not just the duplicate id."""
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+        settings = make_settings(
+            normalization={"text": {"prompts": {"ru": "ghost"}}},
+            models={
+                **{
+                    "a": {
+                        "engine_type": "silero",
+                        "languages": ["ru"],
+                        "voices": [{"name": "b-c"}],
+                    },
+                    "a-b": {
+                        "engine_type": "silero",
+                        "languages": ["ru"],
+                        "voices": [{"name": "c"}],
+                    },
+                },
+                "broken_proxy": {
+                    "engine_type": "proxy",
+                    "backend_type": "openai",
+                    "languages": ["en"],
+                    "proxy_config": None,
+                },
+            },
+        )
+
+        with pytest.raises(ValueError) as exc_info:
+            build(settings)
+
+        message = str(exc_info.value)
+        for offender in (
+            "a-b-c",
+            "normalization.text.prompts.ru",
+            "ghost",
+            "broken_proxy",
+            "proxy_config",
+        ):
+            assert offender in message, f"{offender} missing from: {message}"
+
+
+class TestUnknownTextFormatKeys:
+    """An unknown Text Format key under a served Voice would silently drop.
+
+    The inner per-Language mapping is keyed by Text Format (`text`, `ssml`); a
+    key naming no Text Format can never produce a VoiceNormalization, so it
+    must fail startup rather than vanish. Unknown keys on a disabled Model
+    Info are inert.
+    """
+
+    def test_an_unknown_text_format_key_under_a_served_voice_fails_naming_model_voice_language_and_key(
+        self,
+    ):
+        normalization = {"ru": {"text": {"enabled": True}, "markdown": {"enabled": True}}}
+        settings = make_settings(models=served_model_with_normalization(normalization))
+
+        with pytest.raises(ValueError) as exc_info:
+            build(settings)
+
+        message = str(exc_info.value)
+        for expected in (
+            "Model 'plain'",
+            "Voice 'aidar'",
+            "Language 'ru'",
+            "key 'markdown'",
+            "markdown",
+        ):
+            assert expected in message, f"{expected} missing from: {message}"
+
+    def test_every_unknown_text_format_key_is_reported_in_one_error(self):
+        normalization = {
+            "ru": {"markdown": {"enabled": True}, "plain": {"enabled": True}},
+            "en": {"text": {"enabled": True}, "rtf": {"enabled": True}},
+        }
+        settings = make_settings(
+            models={
+                "plain": {
+                    "engine_type": "silero",
+                    "languages": ["ru", "en"],
+                    "voices": [{"name": "aidar", "normalization": normalization}],
+                }
+            }
+        )
+
+        with pytest.raises(ValueError) as exc_info:
+            build(settings)
+
+        message = str(exc_info.value)
+        for expected in (
+            ("ru", "markdown"),
+            ("ru", "plain"),
+            ("en", "rtf"),
+        ):
+            language, key = expected
+            assert f"Language '{language}'" in message
+            assert f"key '{key}'" in message, f"{key} missing from: {message}"
+        assert "key 'text'" not in message
+
+    def test_the_unknown_text_format_fault_aggregates_with_every_other_startup_fault(
+        self, monkeypatch
+    ):
+        """One startup error names every fatal check, not just the unknown key."""
+        monkeypatch.setenv(PROXY_KEY_VARIABLE, "sk-provider-key")
+        settings = make_settings(
+            prompts=REGISTRY_PROMPT,
+            normalization={"ssml": {"prompts": {"ru": "ghost-server"}}},
+            models={
+                **served_model_with_normalization({"ru": {"markdown": {"enabled": True}}}),
+                "broken_proxy": {
+                    "engine_type": "proxy",
+                    "backend_type": "openai",
+                    "languages": ["en"],
+                    "proxy_config": None,
+                },
+            },
+        )
+
+        with pytest.raises(ValueError) as exc_info:
+            build(settings)
+
+        message = str(exc_info.value)
+        for offender in (
+            "Model 'plain'",
+            "Voice 'aidar'",
+            "Language 'ru'",
+            "key 'markdown'",
+            "normalization.ssml.prompts.ru",
+            "ghost-server",
+            "broken_proxy",
+            "proxy_config",
+        ):
+            assert offender in message, f"{offender} missing from: {message}"
+
+    def test_an_unknown_text_format_key_on_a_disabled_model_info_is_not_validated(self):
+        """A staged Voice's unknown key stays inert until its Model Info is enabled."""
+        normalization = {"ru": {"markdown": {"enabled": True}}}
+        settings = make_settings(
+            models=served_model_with_normalization(normalization, enabled=False)
+        )
+
+        data = build(settings)
+
+        assert data.voice_normalizations == ()
+
+    def test_known_text_and_ssml_keys_are_accepted(self):
+        normalization = {"ru": {"text": {"enabled": True}, "ssml": {"enabled": False}}}
+        settings = make_settings(models=served_model_with_normalization(normalization))
+
+        data = build(settings)
+
+        assert {vn.text_format for vn in data.voice_normalizations} == {
+            TextFormat.TEXT,
+            TextFormat.SSML,
+        }
+
+
+class TestUndeclaredNormalizationLanguages:
+    """A served VoiceNormalization naming a Language its Model Info doesn't declare.
+
+    Reported rather than refused: the override can never be selected, because a
+    request's Language is validated against the Model Info. Only served Model
+    Infos are consulted; disabled ones are inert.
+    """
+
+    @staticmethod
+    def build_capturing_warnings(settings):
+        """Build, returning the warnings emitted; raising anything fatal."""
+        with unittest.mock.patch("src.predefined_data.logger.warning") as warning:
+            build(settings)
+        return warning
+
+    @staticmethod
+    def undeclared_calls(warning):
+        """The warnings about a normalization Language no Model Info declares."""
+        return [
+            call
+            for call in warning.call_args_list
+            if "can never be selected" in call.args[0] and "Language" in call.args[0]
+        ]
+
+    def test_a_served_voice_normalization_naming_an_undeclared_language_warns_without_blocking(
+        self,
+    ):
+        normalization = {"fr": {"text": {"enabled": True}}}  # model declares ru
+        warning = self.build_capturing_warnings(
+            make_settings(models=served_model_with_normalization(normalization))
+        )
+
+        reported = self.undeclared_calls(warning)
+        assert len(reported) == 1
+        assert reported[0].kwargs["voice_id"] == "plain-aidar"
+        assert reported[0].kwargs["model_id"] == "plain"
+        assert reported[0].kwargs["language"] == "fr"
+
+    def test_the_warning_names_the_declared_languages(self):
+        normalization = {"fr": {"text": {"enabled": True}}}
+        warning = self.build_capturing_warnings(
+            make_settings(
+                models={
+                    "plain": {
+                        "engine_type": "silero",
+                        "languages": ["ru", "en"],
+                        "voices": [{"name": "aidar", "normalization": normalization}],
+                    }
+                }
+            )
+        )
+
+        reported = self.undeclared_calls(warning)
+        assert reported[0].kwargs["declared"] == "ru, en"
+
+    def test_a_normalization_language_the_model_info_declares_is_not_reported(self):
+        normalization = {"ru": {"text": {"enabled": True}}}
+        warning = self.build_capturing_warnings(
+            make_settings(models=served_model_with_normalization(normalization))
+        )
+
+        assert self.undeclared_calls(warning) == []
+
+    def test_a_language_with_no_text_format_override_is_not_reported(self):
+        """An empty per-Language block creates no VoiceNormalization naming it."""
+        normalization = {"fr": {}}
+        warning = self.build_capturing_warnings(
+            make_settings(models=served_model_with_normalization(normalization))
+        )
+
+        assert self.undeclared_calls(warning) == []
+
+    def test_one_voice_language_reports_once_across_text_formats(self):
+        normalization = {"fr": {"text": {"enabled": True}, "ssml": {"enabled": True}}}
+        warning = self.build_capturing_warnings(
+            make_settings(models=served_model_with_normalization(normalization))
+        )
+
+        assert len(self.undeclared_calls(warning)) == 1
+
+    def test_a_disabled_model_info_is_not_checked(self):
+        normalization = {"fr": {"text": {"enabled": True}, "markdown": {"enabled": True}}}
+        warning = self.build_capturing_warnings(
+            make_settings(models=served_model_with_normalization(normalization, enabled=False))
+        )
+
+        warning.assert_not_called()
+
+    def test_warnings_are_emitted_only_when_the_build_succeeds(self):
+        """A fatal check failing suppresses every warning; the error carries every offender."""
+        normalization = {
+            "fr": {"text": {"enabled": True}},  # undeclared Language
+            "ru": {"markdown": {"enabled": True}},  # unknown Text Format key
+        }
+        settings = make_settings(models=served_model_with_normalization(normalization))
+
+        with unittest.mock.patch("src.predefined_data.logger.warning") as warning:
+            with pytest.raises(ValueError):
+                build(settings)
+
+        warning.assert_not_called()
 
 
 class TestWarningsOnlyAfterValidation:
