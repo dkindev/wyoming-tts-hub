@@ -7,16 +7,14 @@ from openai import AsyncOpenAI
 from wyoming.server import AsyncServer, AsyncTcpServer
 
 from src.config import (
-    NormalizationSettings,
     OpenAiSettings,
-    Settings,
     TorchSettings,
     get_settings,
 )
 from src.handler import TtsEngineHubEventHandler
 from src.logger import setup_logging
 from src.predefined_data import PredefinedConfigDataBuilder
-from src.tts.data_storage import DataStorage, InMemoryDataStorage
+from src.tts.data_storage import InMemoryDataStorage
 from src.tts.engine_factory import TtsEngineFactory
 from src.tts.engine_hub import TtsEngineHub
 from src.tts.engine_manager import TtsEngineManager
@@ -30,7 +28,6 @@ from src.tts.models import BackendType
 from src.tts.preprocessing import (
     TextNormalizerFactory,
     TextSentencizerFactory,
-    unreachable_normalization_prompts,
 )
 
 
@@ -81,64 +78,6 @@ async def register_zeroconf_server(name: str, for_server: AsyncServer):
     logger.debug("Zeroconf discovery enabled")
 
 
-def warn_unreachable_prompts(settings: NormalizationSettings, data_storage: DataStorage):
-    """Say which configured normalization prompts can never be selected.
-
-    Reported rather than refused: an unreachable prompt is inert, so the server still
-    synthesizes, and a prompt for a Language no served Model Info declares yet is a
-    staged configuration rather than a mistake. What it must not be is silent — the
-    symptom otherwise is text that quietly comes back unnormalized.
-    """
-    unreachable = unreachable_normalization_prompts(settings, data_storage)
-    for text_format, languages in unreachable.items():
-        logger.warning(
-            "Normalization prompts for {languages} under '{text_format}' are keyed by a "
-            "Language no Model Info this instance serves declares, so they are never "
-            "selected. Prompts are keyed by the Language itself, not by a locale with a "
-            "region suffix.",
-            languages=", ".join(sorted(languages)),
-            text_format=text_format,
-        )
-
-
-def validate_prompt_references(settings: Settings, data_storage: DataStorage) -> None:
-    """Refuse a reference to a prompt id the storage holds no Prompt for.
-
-    Both homes of a reference are checked in one pass — the server-wide
-    normalization settings and a Voice's normalization in config.yml — so one
-    error names every offender rather than failing at the first: an operator
-    fixing a typo should see all of them at once. The Prompts themselves are read
-    from storage, which startup has already populated from the config registry.
-
-    This is not the same as a request that resolves no prompt at all. There, no
-    reference was made — nothing was configured for that Language — and that stays
-    a quiet "normalization off" rather than an error.
-    """
-    offenders: list[str] = []
-
-    def check(prompt_id: str | None, reference: str) -> None:
-        if prompt_id is not None and data_storage.get_prompt(prompt_id) is None:
-            offenders.append(f"{reference} references '{prompt_id}'")
-
-    for text_format, format_settings in (
-        ("text", settings.normalization.text),
-        ("ssml", settings.normalization.ssml),
-    ):
-        for language, prompt_id in (format_settings.prompts or {}).items():
-            check(prompt_id, f"normalization.{text_format}.prompts.{language}")
-
-    for voice_normalization in data_storage.get_voice_normalizations():
-        check(
-            voice_normalization.prompt_id,
-            f"voice '{voice_normalization.voice_id}' "
-            f"normalization.{voice_normalization.language}."
-            f"{voice_normalization.text_format.value}.prompt_id",
-        )
-
-    if offenders:
-        raise ValueError("Undeclared prompt id(s): " + "; ".join(sorted(offenders)))
-
-
 async def main():
     settings = get_settings()
 
@@ -153,8 +92,6 @@ async def main():
     server = AsyncServer.from_uri(settings.uri)
 
     normalization_client = create_openai_client(settings.normalization.openai)
-    validate_prompt_references(settings, data_storage)
-    warn_unreachable_prompts(settings.normalization, data_storage)
     engine_manager = TtsEngineManager(
         cache_half_life_seconds=settings.cache_half_life,
         cache_capacity=settings.max_models,

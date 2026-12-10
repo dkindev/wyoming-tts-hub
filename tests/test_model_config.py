@@ -283,8 +283,6 @@ models:
 
     def test_an_undeclared_prompt_id_fails_naming_the_voice_and_field(self, tmp_path, monkeypatch):
         """The prompt registry is the one source of truth for both reference homes."""
-        from src.main import validate_prompt_references
-
         body = (
             MINIMAL_MODEL
             + """        normalization:
@@ -297,7 +295,7 @@ models:
         settings = settings_from_config(tmp_path, body, monkeypatch)
 
         with pytest.raises(ValueError) as exc_info:
-            validate_prompt_references(settings, storage_from_settings(settings))
+            storage_from_settings(settings)
 
         message = str(exc_info.value)
         assert "plain-aidar" in message

@@ -18,29 +18,16 @@ from wyoming.info import Describe, Info
 from src import __metadata__
 from src import main as main_module
 from src.config import (
-    NormalizationSettings,
     OpenAiSettings,
     PromptConfig,
     Settings,
-    TextFormatNormalizationSettings,
     TorchSettings,
 )
 from src.main import (
     create_openai_client,
     setup_torch_backend,
-    validate_prompt_references,
-    warn_unreachable_prompts,
 )
-from src.predefined_data import PredefinedConfigDataBuilder
-from src.tts.data_storage import InMemoryDataStorage
-from src.tts.models import (
-    BackendType,
-    NormalizationType,
-    PredefinedData,
-    Prompt,
-    TextFormat,
-    VoiceNormalization,
-)
+from src.tts.models import BackendType, PredefinedData, Prompt
 from tests.helpers import FakeDataStorage, make_model_info
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -167,196 +154,6 @@ class TestCreateOpenAiClient:
 
         assert isinstance(client, AsyncOpenAI)
         assert client.base_url == f"{usable_settings.base_url}/"
-
-
-class TestWarnUnreachablePrompts:
-    """An unreachable prompt is reported at startup, and never blocks the server."""
-
-    def storage(self, *languages):
-        return FakeDataStorage(models=[make_model_info(languages=tuple(languages))])
-
-    def test_an_unreachable_prompt_is_reported(self):
-        settings = NormalizationSettings(
-            text=TextFormatNormalizationSettings(prompts={"ru_RU": "ru_text"})
-        )
-
-        with unittest.mock.patch("src.main.logger.warning") as warning:
-            warn_unreachable_prompts(settings, self.storage("ru"))
-
-        warning.assert_called_once()
-        assert "ru_RU" in warning.call_args.kwargs["languages"]
-
-    def test_a_reachable_prompt_is_not_reported(self):
-        settings = NormalizationSettings(
-            text=TextFormatNormalizationSettings(prompts={"ru": "ru_text"})
-        )
-
-        with unittest.mock.patch("src.main.logger.warning") as warning:
-            warn_unreachable_prompts(settings, self.storage("ru"))
-
-        warning.assert_not_called()
-
-    def test_reporting_does_not_raise(self):
-        """The server starts either way: an inert prompt is not a startup failure."""
-        settings = NormalizationSettings(
-            text=TextFormatNormalizationSettings(prompts={"ru_RU": "ru_text"})
-        )
-
-        assert warn_unreachable_prompts(settings, self.storage("ru")) is None
-
-
-class TestValidatePromptReferences:
-    """A reference to a prompt id the storage holds no Prompt for fails startup.
-
-    Both homes of a reference are checked in one pass — the server-wide
-    normalization settings and a Voice's normalization, both in config.yml — so
-    one error names every offender rather than failing at the first: an operator
-    fixing a typo should see all of them at once. By validation time storage, not
-    the config registry, is what declares a Prompt by id.
-    """
-
-    @staticmethod
-    def settings(*, registry=None, text=None, ssml=None):
-        """Settings carrying these prompt references and this registry."""
-        return Settings(
-            prompts=registry or {},
-            normalization=NormalizationSettings(
-                text=TextFormatNormalizationSettings(prompts=text),
-                ssml=TextFormatNormalizationSettings(prompts=ssml),
-            ),
-        )
-
-    @staticmethod
-    def prompt(prompt_id="ru_text"):
-        """A Prompt the storage holds under this id."""
-        return Prompt(id=prompt_id, text="t", model="m")
-
-    @staticmethod
-    def voice_normalization(
-        prompt_id, *, voice_id="v1", language="ru", text_format=TextFormat.TEXT
-    ):
-        return VoiceNormalization(
-            voice_id=voice_id,
-            text_format=text_format,
-            language=language,
-            type=NormalizationType.OPENAI,
-            enabled=True,
-            prompt_id=prompt_id,
-        )
-
-    def test_references_that_resolve_do_not_raise(self):
-        settings = self.settings(text={"ru": "ru_text"})
-        storage = FakeDataStorage(
-            prompts=[self.prompt()],
-            voice_normalizations=[self.voice_normalization("ru_text")],
-        )
-
-        assert validate_prompt_references(settings, storage) is None
-
-    def test_a_prompt_declared_only_in_storage_resolves(self):
-        """The check reads storage: a Prompt held there resolves with no config entry.
-
-        Startup has already translated the config registry into the storage's Prompts,
-        so storage — not the registry the operator wrote — is what declares an id.
-        """
-        settings = self.settings(text={"ru": "ru_text"})
-        storage = FakeDataStorage(prompts=[self.prompt()])
-
-        assert validate_prompt_references(settings, storage) is None
-
-    def test_a_valid_config_registry_starts_cleanly(self):
-        """The registry startup translates into storage satisfies the references it declares."""
-        settings = self.settings(
-            registry={"ru_text": PromptConfig(text="t", model="m")},
-            text={"ru": "ru_text"},
-        )
-        storage = InMemoryDataStorage(PredefinedConfigDataBuilder(settings).build())
-
-        assert validate_prompt_references(settings, storage) is None
-
-    def test_tuple_snapshots_from_storage_are_still_validated(self):
-        """A Voice normalization held in a tuple is checked like any other."""
-        settings = self.settings(text={"ru": "ghost"})
-        storage = FakeDataStorage(
-            prompts=(self.prompt(),),
-            voice_normalizations=(self.voice_normalization("ru_text"),),
-        )
-
-        assert isinstance(storage.get_voice_normalizations(), tuple)
-
-        with pytest.raises(ValueError) as exc_info:
-            validate_prompt_references(settings, storage)
-
-        message = str(exc_info.value)
-        assert "normalization.text.prompts.ru" in message
-        assert "ghost" in message
-        assert "voice 'v1'" not in message
-
-    def test_a_prompt_declared_only_in_the_registry_does_not_resolve(self):
-        """A config entry alone does not declare a Prompt; storage must hold it."""
-        settings = self.settings(
-            registry={"ru_text": PromptConfig(text="t", model="m")},
-            text={"ru": "ru_text"},
-        )
-
-        with pytest.raises(ValueError) as exc_info:
-            validate_prompt_references(settings, FakeDataStorage())
-
-        message = str(exc_info.value)
-        assert "normalization.text.prompts.ru" in message
-        assert "ru_text" in message
-
-    def test_an_unknown_language_level_id_fails_naming_where_it_is(self):
-        settings = self.settings(text={"ru": "ghost"})
-
-        with pytest.raises(ValueError) as exc_info:
-            validate_prompt_references(settings, FakeDataStorage(prompts=[self.prompt()]))
-
-        message = str(exc_info.value)
-        assert "normalization.text.prompts.ru" in message
-        assert "ghost" in message
-
-    def test_an_unknown_voice_id_fails_naming_where_it_is(self):
-        settings = self.settings()
-        storage = FakeDataStorage(
-            prompts=[self.prompt()],
-            voice_normalizations=[self.voice_normalization("ghost", voice_id="silero_ru-aidar")],
-        )
-
-        with pytest.raises(ValueError) as exc_info:
-            validate_prompt_references(settings, storage)
-
-        message = str(exc_info.value)
-        assert "voice 'silero_ru-aidar'" in message
-        assert "ghost" in message
-
-    def test_every_offender_is_named_in_one_error(self):
-        settings = self.settings(text={"ru": "ghost-a"}, ssml={"en": "ghost-b"})
-        storage = FakeDataStorage(
-            prompts=[self.prompt()],
-            voice_normalizations=[self.voice_normalization("ghost-c")],
-        )
-
-        with pytest.raises(ValueError) as exc_info:
-            validate_prompt_references(settings, storage)
-
-        message = str(exc_info.value)
-        for offender in (
-            "normalization.text.prompts.ru",
-            "normalization.ssml.prompts.en",
-            "voice 'v1'",
-            "ghost-a",
-            "ghost-b",
-            "ghost-c",
-        ):
-            assert offender in message, f"{offender} missing from: {message}"
-
-    def test_no_reference_means_normalization_off(self):
-        """A normalization with no prompt id is not an offender, even with no Prompts."""
-        settings = self.settings()
-        storage = FakeDataStorage(voice_normalizations=[self.voice_normalization(None)])
-
-        assert validate_prompt_references(settings, storage) is None
 
 
 PROXY_KEY_VARIABLE = "TTS_HUB_PROXY_KEY"
@@ -529,15 +326,9 @@ class TestStartupPromptTranslation:
 
         seen_by_consumer = []
 
-        def capture_storage(settings, storage):
-            seen_by_consumer.append(storage)
-
-        monkeypatch.setattr(main_module, "validate_prompt_references", capture_storage)
-        monkeypatch.setattr(main_module, "warn_unreachable_prompts", lambda settings, storage: None)
-
         class FakeEngineManager:
             def __init__(self, **kwargs):
-                pass
+                seen_by_consumer.append(kwargs["data_storage"])
 
             async def warmup(self):
                 return None
@@ -564,8 +355,6 @@ class TestPredefinedDataBuilderWiring:
         """Run main() with the builder and storage recorded and the rest stubbed."""
         monkeypatch.setattr(main_module, "get_settings", lambda: settings)
         monkeypatch.setattr(main_module, "create_openai_client", lambda settings: None)
-        monkeypatch.setattr(main_module, "validate_prompt_references", lambda s, d: None)
-        monkeypatch.setattr(main_module, "warn_unreachable_prompts", lambda s, d: None)
 
         constructed_with = []
 
@@ -973,8 +762,6 @@ class TestTorchBackendWiring:
             return FakeDataStorage()
 
         monkeypatch.setattr(main_module, "InMemoryDataStorage", make_storage)
-        monkeypatch.setattr(main_module, "validate_prompt_references", lambda s, d: None)
-        monkeypatch.setattr(main_module, "warn_unreachable_prompts", lambda s, d: None)
 
         class FakeEngineManager:
             def __init__(self, **kwargs):
@@ -1115,6 +902,7 @@ import os
 import sys
 
 import src.main as main_module
+from src.config import Settings
 
 class FakeServer:
     async def run(self, client_factory):
@@ -1125,8 +913,6 @@ def from_uri(uri):
 
 main_module.AsyncServer.from_uri = from_uri
 main_module.create_openai_client = lambda settings: None
-main_module.validate_prompt_references = lambda settings, storage: None
-main_module.warn_unreachable_prompts = lambda settings, storage: None
 
 class FakeEngineManager:
     def __init__(self, **kwargs):
@@ -1143,7 +929,7 @@ main_module.TtsEngineHub = lambda **kwargs: object()
 
 os.environ["PROXY_KEY"] = "sk-provider-key"
 
-settings = main_module.Settings(
+settings = Settings(
     models={
         "proxy_model": {
             "engine_type": "proxy",

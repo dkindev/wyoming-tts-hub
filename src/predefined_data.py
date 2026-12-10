@@ -6,7 +6,12 @@ from urllib.parse import urlparse
 
 from loguru import logger
 
-from src.config import ModelConfig, Settings
+from src.config import (
+    ModelConfig,
+    NormalizationSettings,
+    Settings,
+    TextFormatNormalizationSettings,
+)
 from src.tts.models import (
     EngineType,
     ModelInfo,
@@ -18,22 +23,35 @@ from src.tts.models import (
     VoiceNormalization,
 )
 
+_DeferredWarning = tuple[str, dict[str, str]]
+"""A deferred warning: the message template and the kwargs it interpolates."""
+
+_DISABLED_WARMUP_MESSAGE = (
+    "Model '{model_id}' is flagged for warm-up but is disabled, so it "
+    "cannot be warmed and stays cold"
+)
+
+_UNREACHABLE_PROMPT_MESSAGE = (
+    "Normalization prompts for {languages} under '{text_format}' are keyed by a "
+    "Language no Model Info this instance serves declares, so they are never "
+    "selected. Prompts are keyed by the Language itself, not by a locale with a "
+    "region suffix."
+)
+
 
 def _voice_id(model_id: str, voice_name: str) -> str:
     """The id a Voice on this Model Info is addressed by."""
     return f"{model_id}-{voice_name}"
 
 
-def _enabled_models(models: dict[str, ModelConfig]) -> Iterator[tuple[str, ModelConfig]]:
-    """Yield Enabled Model Infos, naming one flagged for warm-up that cannot be served."""
+def _enabled_models(
+    models: dict[str, ModelConfig], warnings: list[_DeferredWarning]
+) -> Iterator[tuple[str, ModelConfig]]:
+    """Yield Enabled Model Infos, collecting one flagged for warm-up that cannot be served."""
     for model_id, model in models.items():
         if not model.enabled:
             if model.warmup:
-                logger.warning(
-                    "Model '{model_id}' is flagged for warm-up but is disabled, so it "
-                    "cannot be warmed and stays cold",
-                    model_id=model_id,
-                )
+                warnings.append((_DISABLED_WARMUP_MESSAGE, {"model_id": model_id}))
             continue
         yield model_id, model
 
@@ -60,6 +78,89 @@ def _voice_normalizations(
                         enabled=declared.enabled,
                         prompt_id=declared.prompt_id,
                     )
+
+
+def _normalization_formats(
+    normalization: NormalizationSettings,
+) -> tuple[tuple[str, TextFormatNormalizationSettings], ...]:
+    """Each Text Format's server-wide settings, keyed by its name."""
+    return (
+        ("text", normalization.text),
+        ("ssml", normalization.ssml),
+    )
+
+
+def _prompt_reference_offenders(
+    normalization: NormalizationSettings,
+    voice_normalizations: tuple[VoiceNormalization, ...],
+    prompts: tuple[Prompt, ...],
+) -> list[str]:
+    """Every reference to a prompt id no assembled Prompt is keyed by.
+
+    Both homes of a reference are checked in one pass — the server-wide
+    normalization settings and a served Voice's normalization — so one error
+    names every offender rather than failing at the first. A reference left
+    unmade, or one on a disabled Model Info, checks nothing.
+
+    This is not the same as a request that resolves no prompt at all. There, no
+    reference was made — nothing was configured for that Language — and that
+    stays a quiet "normalization off" rather than an error.
+    """
+    offenders: list[str] = []
+    prompt_ids = {prompt.id for prompt in prompts}
+
+    def check(prompt_id: str | None, reference: str) -> None:
+        if prompt_id is not None and prompt_id not in prompt_ids:
+            offenders.append(f"{reference} references '{prompt_id}'")
+
+    for text_format, format_settings in _normalization_formats(normalization):
+        for language, prompt_id in (format_settings.prompts or {}).items():
+            check(prompt_id, f"normalization.{text_format}.prompts.{language}")
+
+    for voice_normalization in voice_normalizations:
+        check(
+            voice_normalization.prompt_id,
+            f"voice '{voice_normalization.voice_id}' "
+            f"normalization.{voice_normalization.language}."
+            f"{voice_normalization.text_format.value}.prompt_id",
+        )
+
+    return offenders
+
+
+def _unreachable_prompt_warnings(
+    normalization: NormalizationSettings, served: tuple[tuple[str, ModelConfig], ...]
+) -> list[_DeferredWarning]:
+    """Server-wide prompts keyed by a Language no served Model Info declares.
+
+    A prompt keyed any other way is written but never selected, because a
+    request's Language is always one a Model Info declared — so this is where a
+    spelling mistake surfaces, at startup, rather than as text that silently
+    came back unnormalized. Only server-wide per-Language prompts are
+    considered; only Enabled Model Infos are consulted: a Language declared by
+    one the instance does not serve leaves its prompt unused until that Model
+    Info is activated, which is a staged configuration rather than a mistake.
+    """
+    declared = {language for _, model in served for language in model.languages}
+
+    warnings: list[_DeferredWarning] = []
+    for text_format, format_settings in _normalization_formats(normalization):
+        if not format_settings.prompts:
+            continue
+
+        unreachable_languages = set(format_settings.prompts) - declared
+        if unreachable_languages:
+            warnings.append(
+                (
+                    _UNREACHABLE_PROMPT_MESSAGE,
+                    {
+                        "languages": ", ".join(sorted(unreachable_languages)),
+                        "text_format": text_format,
+                    },
+                )
+            )
+
+    return warnings
 
 
 def _proxy_offenders(model_id: str, model: ModelConfig) -> list[str]:
@@ -143,21 +244,19 @@ class PredefinedConfigDataBuilder:
         self._settings = settings
 
     def build(self) -> PredefinedData:
-        """The Predefined Data these Settings declare, with disabled entries dropped."""
-        # Materialised once: the warning for a disabled Model Info is issued here, and
-        # every collection below is built from this one view of the Enabled Model Infos.
-        served = tuple(_enabled_models(self._settings.models))
+        """The Predefined Data these Settings declare, with disabled entries dropped.
 
-        # Every offender across every enabled Proxy Model Info is reported in one
-        # error, before any other data is assembled. Disabled entries are inert.
-        offenders = [
-            offender
-            for model_id, model in served
-            if model.engine_type is EngineType.PROXY
-            for offender in _proxy_offenders(model_id, model)
-        ]
-        if offenders:
-            raise ValueError("Invalid proxy Model Info(s): " + "; ".join(offenders))
+        Every fatal startup check lives here. Every offender across every
+        enabled Model Info — an unusable Proxy configuration, a reference to a
+        Prompt no assembled Prompt is keyed by — is reported in one aggregated
+        error naming every offender at once; disabled entries are inert. No
+        warning is emitted until every fatal check has passed: all warnings are
+        collected during assembly and emitted only by a successful build.
+        """
+        # Materialised once: every collection below is built from this one view
+        # of the Enabled Model Infos. Warnings are collected, not emitted.
+        warnings: list[_DeferredWarning] = []
+        served = tuple(_enabled_models(self._settings.models, warnings))
 
         model_infos = tuple(_model_info_from_config(model_id, model) for model_id, model in served)
 
@@ -182,6 +281,34 @@ class PredefinedConfigDataBuilder:
             Prompt(id=prompt_id, text=prompt.text, model=prompt.model)
             for prompt_id, prompt in (self._settings.prompts or {}).items()
         )
+
+        normalization = self._settings.normalization
+
+        proxy_offenders = [
+            offender
+            for model_id, model in served
+            if model.engine_type is EngineType.PROXY
+            for offender in _proxy_offenders(model_id, model)
+        ]
+        prompt_offenders = _prompt_reference_offenders(
+            normalization=normalization,
+            voice_normalizations=voice_normalizations,
+            prompts=prompt_values,
+        )
+        offenders = proxy_offenders + prompt_offenders
+        if offenders:
+            if proxy_offenders and not prompt_offenders:
+                heading = "Invalid proxy Model Info(s): "
+            elif prompt_offenders and not proxy_offenders:
+                heading = "Undeclared prompt id(s): "
+            else:
+                heading = "Invalid configuration: "
+            raise ValueError(heading + "; ".join(sorted(offenders)))
+
+        warnings.extend(_unreachable_prompt_warnings(normalization, served))
+
+        for message, kwargs in warnings:
+            logger.warning(message, **kwargs)
 
         return PredefinedData(
             models=model_infos,

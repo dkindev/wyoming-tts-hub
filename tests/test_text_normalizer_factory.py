@@ -16,11 +16,9 @@ from src.tts.preprocessing import (
     PlainTextNormalizer,
     SsmlNormalizer,
     TextNormalizerFactory,
-    unreachable_normalization_prompts,
 )
 from tests.helpers import (
     FakeDataStorage,
-    make_model_info,
     make_voice,
     storage_for_models,
 )
@@ -521,92 +519,3 @@ class TestServerWidePromptByLanguage:
 
         assert isinstance(result, OpenAiTextNormalizer)
         assert result._model
-
-
-class TestUnreachableNormalizationPrompts:
-    """A prompt no served Model Info declares is reported rather than sitting unused."""
-
-    def test_a_prompt_for_a_served_language_is_not_reported(self):
-        storage = FakeDataStorage(models=[make_model_info(languages=("ru",))])
-        settings = NormalizationSettings(
-            text=TextFormatNormalizationSettings(prompts={"ru": "ru_text"})
-        )
-
-        assert unreachable_normalization_prompts(settings, storage) == {}
-
-    def test_a_tuple_of_model_infos_declares_the_served_languages(self):
-        """Validation reads the immutable snapshot storage hands out."""
-        storage = FakeDataStorage(models=(make_model_info(languages=("ru",)),))
-        settings = NormalizationSettings(
-            text=TextFormatNormalizationSettings(prompts={"ru": "ru_text"})
-        )
-
-        assert isinstance(storage.get_model_infos(), tuple)
-        assert unreachable_normalization_prompts(settings, storage) == {}
-
-    def test_a_prompt_keyed_by_a_locale_is_reported(self):
-        storage = FakeDataStorage(models=[make_model_info(languages=("ru",))])
-        settings = NormalizationSettings(
-            text=TextFormatNormalizationSettings(prompts={"ru_RU": "ru_text"})
-        )
-
-        assert unreachable_normalization_prompts(settings, storage) == {"text": {"ru_RU"}}
-
-    def test_it_is_reported_per_text_format(self):
-        storage = FakeDataStorage(models=[make_model_info(languages=("ru",))])
-        settings = NormalizationSettings(
-            text=TextFormatNormalizationSettings(prompts={"ru": "ru_text"}),
-            ssml=TextFormatNormalizationSettings(prompts={"en_US": "en_text"}),
-        )
-
-        assert unreachable_normalization_prompts(settings, storage) == {"ssml": {"en_US"}}
-
-    def test_no_prompts_reports_nothing(self):
-        storage = FakeDataStorage(models=[make_model_info(languages=("ru",))])
-
-        assert unreachable_normalization_prompts(NormalizationSettings(), storage) == {}
-
-    def test_a_prompt_for_a_model_this_instance_does_not_serve_is_reported(
-        self, tmp_path, monkeypatch
-    ):
-        """The report is about what is served, so a staged prompt is still reported.
-
-        A Language can be declared by a disabled Model Info, which leaves the prompt
-        written but unselected until that Model Info is enabled.
-        """
-        monkeypatch.setenv("TTS_CONFIG_PATH", str(tmp_path / "absent-config.yml"))
-        storage = storage_for_models(
-            {
-                "v5_6_ru": {"engine_type": "silero", "languages": ["ru"], "voices": []},
-                "v3_en": {
-                    "engine_type": "silero",
-                    "languages": ["en"],
-                    "voices": [],
-                    "enabled": False,
-                },
-            }
-        )
-        settings = NormalizationSettings(
-            text=TextFormatNormalizationSettings(
-                prompts={"ru": "ru_text", "en": "en_text"},
-            )
-        )
-
-        assert unreachable_normalization_prompts(settings, storage) == {"text": {"en"}}
-
-    def test_the_shipped_configuration_has_no_unreachable_prompt(self):
-        """The configuration the project ships would start without a warning."""
-        config = shipped_config()
-        storage = storage_for_models(config["models"])
-        normalization = config["normalization"]
-
-        assert (
-            unreachable_normalization_prompts(
-                NormalizationSettings(
-                    text=TextFormatNormalizationSettings(**normalization["text"]),
-                    ssml=TextFormatNormalizationSettings(**normalization["ssml"]),
-                ),
-                storage,
-            )
-            == {}
-        )
