@@ -9,17 +9,17 @@ VoiceNormalizations on each Voice. The comments in [`config.yml`](../config.yml)
 list every server-wide field together with its CLI argument and environment
 variable name.
 
-## Configuration precedence
+## Configuration Precedence
 
 Configuration is resolved with the following priority (highest first):
 
 1. **CLI arguments** — `--uri`, `--torch_device`, `--frame_duration`, etc. The `models`,
    `silero`, `normalization` and `prompts` sections generate no CLI flags.
 2. **OS environment variables** — `TTS_URI`, `TTS_TORCH__DEVICE`, `TTS_SILERO__SAMPLE_RATE`, etc.
-3. **`.env` file** in the working directory — the same `TTS_` names
+3. **`.env` file** in the working directory — the same `TTS_` names.
 4. **config.yml** — YAML file in the working directory; `TTS_CONFIG_PATH` or `--config`
-   points at another
-5. **Defaults** — Default values in code
+   points at another.
+5. **Defaults** — Default values in code.
 
 ## Model Infos
 
@@ -72,7 +72,7 @@ fields:
 | `upstream_id` | No | the Model Info's id | Fetched artifact or provider model when it differs from the id clients use |
 | `voices` | No | none | The Voices this Model Info speaks with |
 
-### Model Info lifecycle
+### Model Info Lifecycle
 
 A Model Info is served when its `enabled` field is true, which is the default.
 Setting `enabled: false` keeps the entry in the file while contributing no engine
@@ -93,7 +93,7 @@ identity clients, `enabled`, `warmup`, logs, and operator-facing errors use.
 For a Proxy Model Info it names the provider's logical model — `tts-1-hd`, for
 example — sent as the model of each synthesis request rather than fetched.
 
-## TTS Engine families
+## TTS Engine Families
 
 `engine_type` names the TTS Engine family that builds the Model Info. `silero`
 and `qwen3` are implemented on the `torch` backend:
@@ -135,8 +135,12 @@ one of the checkpoint's speakers — `Vivian`, `Serena`, `Uncle_Fu`, `Dylan`,
 Reference Audio or Voice Prompt is involved. The 0.6B CustomVoice checkpoint
 ignores instructions, so an `instruct` there is dropped with a warning.
 
+#### Unsupported Checkpoints
+
 VoiceDesign checkpoints are not supported: loading one fails with an error
 naming the two supported families, whether at warmup or on the first request.
+
+#### Checkpoint Storage and Revisions
 
 Checkpoints are fetched from the Model Info's **Upstream Id** into
 `<models_dir>/qwen3/<upstream id>`. The Model Info `qwen3_base` therefore
@@ -146,20 +150,23 @@ Set `revision` on the Model Info to fetch a named commit or tag instead of
 following upstream. This is separate from `hash_prefix`, which applies to Silero
 checkpoints and verifies the bytes of a downloaded file locally.
 
+#### Languages and Dialect Speakers
+
 The checkpoint maps project Language codes (`zh`, `en`, ...) onto its own
-language names. On a Base checkpoint an unrecognised code falls back to
+language names. On a Base checkpoint an unrecognized code falls back to
 automatic detection with a warning; on a CustomVoice checkpoint it is refused.
 The two dialect Speakers, `Dylan` (Beijing) and `Eric` (Sichuan), only use their
-dialect when the Language is Chinese or the checkpoint is in
+dialect when the Language is Chinese (`zh`) or the checkpoint is in
 automatic-detection mode. If a client may omit the Language, declare
 `language_auto_detected: true`; with any other Language those Speakers speak
 that Language in their own timbre.
 
+#### Example
+
 This example declares one Model Info of each family; the same entries ship in
 `config.yml`, with `enabled: false` on both. Replace
-`data/voice_profiles/bandit.mp3` with Reference Audio for the voice you want to
-clone.
-Neither checkpoint is downloaded while its Model Info is disabled; set
+`data/voice_profiles/bandit.mp3` with Reference Audio for the Voice you want to
+clone. Neither checkpoint is downloaded while its Model Info is disabled; set
 `enabled: true` to serve one, fetched on first use, or at startup when it also
 declares `warmup: true`.
 
@@ -174,7 +181,7 @@ models:
     revision: fd4b254389122332181a7c3db7f27e918eec64e3
     voices:
       - name: bandit
-        ref_audio: data/voice_profiles/bandit.mp3  # replace with your own clip
+        ref_audio: data/voice_profiles/bandit.mp3  # replace with your own Reference Audio
         ref_text: "Привет! Я твой новый голос. Я буду жить на этой странице донатов."
   qwen3_custom_voice:
     engine_type: qwen3
@@ -259,11 +266,12 @@ first request for that Voice skips the build: only a Voice with Reference
 Audio — a Qwen3-TTS Base Voice — has a Voice Prompt, and engines that build
 none, such as Silero, ignore warm-up Voices. A flagged Voice whose Model Info is
 cold is built on first use like any other Voice. `max_voice_prompts` (default 8)
-is the maximum number of Voice Prompts to cache in memory per loaded Model Info,
-not one global cache. The least recently used Voice Prompt is evicted when limit
-reached, and the same cap bounds warm-up: no more flagged Voices are warmed than
-the cache can keep, the excess are skipped with a warning, and a Voice Prompt
-build that fails is skipped with a warning without stopping startup.
+is the maximum number of Voice Prompts to cache in memory per enabled Model
+Info, not one global cache. The least recently used Voice Prompt is evicted
+when limit reached, and the same cap bounds warm-up: no more flagged Voices are
+warmed than the cache can keep, the excess are skipped with a warning, and a
+Voice Prompt build that fails is skipped with a warning without stopping
+startup.
 
 ### VoiceNormalization
 
@@ -318,14 +326,14 @@ Prompts live in one place: the top-level `prompts` registry in `config.yml`,
 keyed by id. Each entry holds the instruction text and the LLM model to send it
 to; a request reaches one only by referencing its id, never by inlining text.
 
-### Prompt registry
+### Prompt Registry
 
 | Field | Required | Default | Description |
 |-------|----------|---------|-------------|
 | `text` | Yes | — | Instruction text for LLM-based Text Normalization |
 | `model` | Yes | — | LLM model name to normalize with (e.g., `qwen3.5:4b`) |
 
-### Prompt references
+### Prompt References
 
 Two places reference a Prompt id from that one registry:
 
@@ -336,7 +344,7 @@ Two places reference a Prompt id from that one registry:
   `models` block of `config.yml` maps its override to a Prompt id. A Voice's
   reference takes precedence over the Language-level one for that request.
 
-### Validation failures
+### Validation Failures
 
 A reference naming an id the registry does not declare fails startup when it
 sits on an Enabled Model Info — one the instance serves — with one error naming
@@ -348,10 +356,10 @@ Normalization the simple normalizer still runs.
 
 ## Audio
 
-### Supported Input Types
+### Supported Text Formats
 
-- `TEXT` — plain text
-- `SSML` — Speech Synthesis Markup Language
+- `text` — plain text
+- `ssml` — Speech Synthesis Markup Language
 
 ### Audio Output
 
