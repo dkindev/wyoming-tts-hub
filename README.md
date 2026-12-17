@@ -49,7 +49,7 @@ Supporting features:
   Qwen3-TTS CustomVoice, and Proxy Voices use preset **Speakers**.
 - **Model cache with warm-up and LRU eviction** — enabled Model Infos can preload
   at startup (`warmup: true`) up to `max_models`, are evicted by decayed request
-  rate, and each loaded model keeps an LRU cache of Voice Prompts
+  rate, and each Enabled Model Info keeps an LRU cache of Voice Prompts
   (`max_voice_prompts`).
 
 ## Installation
@@ -108,8 +108,8 @@ Configuration is resolved in this order (highest first): **CLI arguments**,
 directory, **`config.yml`** (or the path passed with `--config` /
 `TTS_CONFIG_PATH`), and **code defaults**.
 
-The shipped [`config.yml`](config.yml) documents every server-wide field with its
-CLI flag and environment variable. See
+The shipped [`config.yml`](config.yml) comments every server-wide field, noting
+its CLI flag and environment variable where available. See
 [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) for the full reference —
 including [configuration precedence](docs/CONFIGURATION.md#configuration-precedence),
 Model Info and Voice fields, Proxy setup, Text Normalization, and edge cases.
@@ -127,16 +127,18 @@ uv run --with "wyoming[http]" python -m wyoming.http.tts_server --uri tcp://127.
 
 What a client sees:
 
-- **Voice ids** are `<model id>-<voice name>`: Model Info `silero_ru` speaking as
-  Voice `aidar` is offered as `silero_ru-aidar`.
+- **Voice ids** are `<Model Info id>-<voice name>`: Model Info `silero_ru`
+  speaking as Voice `aidar` is offered as `silero_ru-aidar`.
 - **Languages** come from the Model Info, not the Voice: every Voice of a Model
   Info is advertised with that Model Info's declared Languages.
 - **Only Enabled Model Infos are advertised** — a Model Info declared with
   `enabled: false` contributes no Voices at all.
 - **Discovery** uses the zeroconf name `wyoming-tts-hub`; set `zeroconf` to an
   empty string to turn it off.
-- **Errors** reach the client in full when `env_type` is `development`, and as a
-  bare "Internal Server Error" when it is `production`.
+- **Errors** from synthesis reach the client in full when `env_type` is
+  `development`, and as a bare "Internal Server Error" when it is `production`;
+  request rejections (empty text, unknown Voice or Text Format) always include
+  their message.
 
 ## Audio
 
@@ -145,8 +147,8 @@ Model Info declares `ssml_supported: false`. Output is raw 16-bit signed mono PC
 with no WAV container or header, and the sample rate is announced per Model Info
 rather than configured per client. Silero uses the highest supported rate at or
 below `silero.sample_rate` (clamped to the Model Info's supported range),
-Qwen3-TTS uses the checkpoint's own rate, and a Proxy returns the provider's
-rate. See [Audio](docs/CONFIGURATION.md#audio) for details.
+Qwen3-TTS uses the checkpoint's own rate, and a Proxy uses the provider's
+24,000 Hz. See [Audio](docs/CONFIGURATION.md#audio) for details.
 
 ## Development
 

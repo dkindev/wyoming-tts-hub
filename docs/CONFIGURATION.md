@@ -6,8 +6,8 @@ the Voices they speak with, their VoiceNormalizations and Prompts, and the audio
 it produces. Model Infos and Voices are declared in the top-level `models:`
 block of `config.yml`, Prompts in the top-level `prompts` registry, and
 VoiceNormalizations on each Voice. The comments in [`config.yml`](../config.yml)
-list every server-wide field together with its CLI argument and environment
-variable name.
+list every server-wide field together with its CLI argument (where one exists)
+and environment variable name.
 
 ## Configuration Precedence
 
