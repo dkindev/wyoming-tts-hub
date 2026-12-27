@@ -108,6 +108,29 @@ def total_audio_bytes(frames: list[TtsResult]) -> int:
     return sum(frame.audio.nbytes for frame in frames)
 
 
+class ChunkSequenceEngine(FakeTtsEngine):
+    """A FakeTtsEngine yielding one-sample Chunks, then optionally failing."""
+
+    def __init__(self, model_info, *, chunk_count, error_after_chunks=None):
+        super().__init__(model_info)
+        self.chunk_count = chunk_count
+        self.error_after_chunks = error_after_chunks
+        self.all_chunks_emitted = asyncio.Event()
+
+    async def _synthesize_pcm(self, text, voice, text_format, language=None):
+        self.requests.append((text, voice, text_format, language))
+        for index in range(self.chunk_count):
+            yield TtsResult(
+                audio=np.array([index], dtype=np.int16),
+                sample_rate=48000,
+                bytes_per_sample=2,
+                channels=1,
+            )
+        self.all_chunks_emitted.set()
+        if self.error_after_chunks is not None:
+            raise self.error_after_chunks
+
+
 class TestSuccessfulSynthesis:
     async def test_known_voice_yields_frames_totalling_engine_output(self):
         """A known Voice yields frames whose audio totals exactly what the engine produced."""
@@ -774,30 +797,16 @@ class TestSentenceStreamCompletion:
 
 
 class TestSentenceChunkQueue:
-    async def test_more_chunks_than_the_sentence_queue_holds_reach_a_delayed_consumer(self):
+    async def test_more_chunks_than_the_chunk_queue_holds_reach_a_delayed_consumer(self):
         """A Sentence filling its Chunk queue still delivers every Chunk and completes."""
-        all_chunks_emitted = asyncio.Event()
         chunk_count = 11
-
-        class ManyChunksEngine(FakeTtsEngine):
-            async def _synthesize_pcm(self, text, voice, text_format, language=None):
-                self.requests.append((text, voice, text_format, language))
-                for index in range(chunk_count):
-                    yield TtsResult(
-                        audio=np.array([index], dtype=np.int16),
-                        sample_rate=48000,
-                        bytes_per_sample=2,
-                        channels=1,
-                    )
-                all_chunks_emitted.set()
-
-        engine = ManyChunksEngine(make_model_info(id=MODEL_ID))
+        engine = ChunkSequenceEngine(make_model_info(id=MODEL_ID), chunk_count=chunk_count)
         hub = make_hub(engine=engine, frame_duration=None)
         stream = hub.synthesize_pcm_chunks("hello", VOICE_ID, TextFormat.TEXT)
 
         try:
             first_frame = await asyncio.wait_for(stream.__anext__(), timeout=1)
-            await asyncio.wait_for(all_chunks_emitted.wait(), timeout=1)
+            await asyncio.wait_for(engine.all_chunks_emitted.wait(), timeout=1)
 
             async def drain():
                 return [frame async for frame in stream]
@@ -811,23 +820,12 @@ class TestSentenceChunkQueue:
 
     async def test_a_full_queue_still_delivers_every_chunk_and_the_synthesis_error(self):
         """A synthesis error behind a full Chunk queue reaches the delayed consumer."""
-        error_raised = asyncio.Event()
         chunk_count = 10
-
-        class FailingChunksEngine(FakeTtsEngine):
-            async def _synthesize_pcm(self, text, voice, text_format, language=None):
-                self.requests.append((text, voice, text_format, language))
-                for index in range(chunk_count):
-                    yield TtsResult(
-                        audio=np.array([index], dtype=np.int16),
-                        sample_rate=48000,
-                        bytes_per_sample=2,
-                        channels=1,
-                    )
-                error_raised.set()
-                raise RuntimeError("synthesis failed")
-
-        engine = FailingChunksEngine(make_model_info(id=MODEL_ID))
+        engine = ChunkSequenceEngine(
+            make_model_info(id=MODEL_ID),
+            chunk_count=chunk_count,
+            error_after_chunks=RuntimeError("synthesis failed"),
+        )
         hub = make_hub(engine=engine, frame_duration=None)
         stream = hub.synthesize_pcm_chunks("hello", VOICE_ID, TextFormat.TEXT)
         frames = []
@@ -838,7 +836,7 @@ class TestSentenceChunkQueue:
 
         try:
             first_frame_task = asyncio.create_task(stream.__anext__())
-            await asyncio.wait_for(error_raised.wait(), timeout=1)
+            await asyncio.wait_for(engine.all_chunks_emitted.wait(), timeout=1)
             frames.append(await asyncio.wait_for(first_frame_task, timeout=1))
 
             with pytest.raises(RuntimeError, match="Sentence inference error") as exc_info:
