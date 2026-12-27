@@ -713,6 +713,66 @@ class TestMiddlewareChain:
         assert [len(frame.audio) for frame in frames] == [2400, 2400]
 
 
+class TestSentenceStreamCompletion:
+    async def test_sentence_stream_finishing_after_the_last_sentence_completes_synthesis(self):
+        """A Sentence stream that ends late still wakes the Hub to finish the request."""
+        first_frame_consumed = asyncio.Event()
+
+        async def late_finishing_sentences(text):
+            yield text
+            await first_frame_consumed.wait()
+
+        async def late_finishing_source(ctx, next_call):
+            ctx.sentences = late_finishing_sentences(ctx.raw_text)
+            async for result in next_call():
+                yield result
+
+        engine = make_engine(samples_per_sentence=1)
+        hub = make_hub(
+            engine=engine,
+            middlewares=[ResolveLanguageMiddleware().invoke, late_finishing_source],
+        )
+
+        async def consume_hub():
+            frames = []
+            async for frame in hub.synthesize_pcm_chunks("hello", VOICE_ID, TextFormat.TEXT):
+                frames.append(frame)
+                first_frame_consumed.set()
+            return frames
+
+        frames = await asyncio.wait_for(consume_hub(), timeout=1)
+
+        assert engine.synthesized_texts == ["hello"]
+        assert total_audio_bytes(frames) == engine.audio_size_bytes
+
+    async def test_error_while_producing_sentences_reaches_the_synthesis_caller(self):
+        """A Sentence stream failure is raised to the caller instead of stranding it."""
+        first_frame_consumed = asyncio.Event()
+
+        async def failing_sentences(text):
+            yield text
+            await first_frame_consumed.wait()
+            raise RuntimeError("sentence stream failed")
+
+        async def failing_source(ctx, next_call):
+            ctx.sentences = failing_sentences(ctx.raw_text)
+            async for result in next_call():
+                yield result
+
+        engine = make_engine(samples_per_sentence=1)
+        hub = make_hub(
+            engine=engine,
+            middlewares=[ResolveLanguageMiddleware().invoke, failing_source],
+        )
+
+        async def consume_hub():
+            async for _frame in hub.synthesize_pcm_chunks("hello", VOICE_ID, TextFormat.TEXT):
+                first_frame_consumed.set()
+
+        with pytest.raises(RuntimeError, match="sentence stream failed"):
+            await asyncio.wait_for(consume_hub(), timeout=1)
+
+
 class TestEarlyClose:
     async def test_closing_the_hub_stream_closes_the_engine_stream(self):
         """Stopping early closes the synthesis stream the Hub was reading upstream."""

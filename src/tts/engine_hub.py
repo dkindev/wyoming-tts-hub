@@ -177,13 +177,10 @@ class TtsEngineHub:
 
         try:
             while True:
-                if sentence_queue.empty() and producer_task.done():
-                    exc = producer_task.exception()
-                    if exc:
-                        raise exc
-                    break
-
                 chunks_queue = await sentence_queue.get()
+                if chunks_queue is None:
+                    sentence_queue.task_done()
+                    break
 
                 try:
                     while True:
@@ -206,6 +203,8 @@ class TtsEngineHub:
                     raise RuntimeError("Sentence inference error") from e
                 finally:
                     sentence_queue.task_done()
+
+            await producer_task
         finally:
             for task in list(active_tasks):
                 if not task.done():
@@ -228,18 +227,23 @@ class TtsEngineHub:
         sentence_queue: asyncio.Queue,
         active_tasks: set,
     ):
-        async with contextlib.aclosing(context.sentences) as sentences_stream:
-            async for sentence in sentences_stream:
-                chunks_queue = asyncio.Queue(maxsize=10)
+        try:
+            async with contextlib.aclosing(context.sentences) as sentences_stream:
+                async for sentence in sentences_stream:
+                    chunks_queue = asyncio.Queue(maxsize=10)
 
-                task = asyncio.create_task(
-                    self._process_sentence(engine, sentence, context, chunks_queue)
-                )
-                active_tasks.add(task)
-                task.add_done_callback(active_tasks.discard)
+                    task = asyncio.create_task(
+                        self._process_sentence(engine, sentence, context, chunks_queue)
+                    )
+                    active_tasks.add(task)
+                    task.add_done_callback(active_tasks.discard)
 
-                await sentence_queue.put(chunks_queue)
-                logger.debug("Sentence queued for inferencing. Text: {sentence}", sentence=sentence)
+                    await sentence_queue.put(chunks_queue)
+                    logger.debug(
+                        "Sentence queued for inferencing. Text: {sentence}", sentence=sentence
+                    )
+        finally:
+            await sentence_queue.put(None)
 
     async def _process_sentence(
         self,
