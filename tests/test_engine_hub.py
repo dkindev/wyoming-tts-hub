@@ -773,6 +773,84 @@ class TestSentenceStreamCompletion:
             await asyncio.wait_for(consume_hub(), timeout=1)
 
 
+class TestSentenceChunkQueue:
+    async def test_more_chunks_than_the_sentence_queue_holds_reach_a_delayed_consumer(self):
+        """A Sentence filling its Chunk queue still delivers every Chunk and completes."""
+        all_chunks_emitted = asyncio.Event()
+        chunk_count = 11
+
+        class ManyChunksEngine(FakeTtsEngine):
+            async def _synthesize_pcm(self, text, voice, text_format, language=None):
+                self.requests.append((text, voice, text_format, language))
+                for index in range(chunk_count):
+                    yield TtsResult(
+                        audio=np.array([index], dtype=np.int16),
+                        sample_rate=48000,
+                        bytes_per_sample=2,
+                        channels=1,
+                    )
+                all_chunks_emitted.set()
+
+        engine = ManyChunksEngine(make_model_info(id=MODEL_ID))
+        hub = make_hub(engine=engine, frame_duration=None)
+        stream = hub.synthesize_pcm_chunks("hello", VOICE_ID, TextFormat.TEXT)
+
+        try:
+            first_frame = await asyncio.wait_for(stream.__anext__(), timeout=1)
+            await asyncio.wait_for(all_chunks_emitted.wait(), timeout=1)
+
+            async def drain():
+                return [frame async for frame in stream]
+
+            remaining_frames = await asyncio.wait_for(drain(), timeout=1)
+        finally:
+            await stream.aclose()
+
+        frames = [first_frame, *remaining_frames]
+        assert [int(frame.audio[0]) for frame in frames] == list(range(chunk_count))
+
+    async def test_a_full_queue_still_delivers_every_chunk_and_the_synthesis_error(self):
+        """A synthesis error behind a full Chunk queue reaches the delayed consumer."""
+        error_raised = asyncio.Event()
+        chunk_count = 10
+
+        class FailingChunksEngine(FakeTtsEngine):
+            async def _synthesize_pcm(self, text, voice, text_format, language=None):
+                self.requests.append((text, voice, text_format, language))
+                for index in range(chunk_count):
+                    yield TtsResult(
+                        audio=np.array([index], dtype=np.int16),
+                        sample_rate=48000,
+                        bytes_per_sample=2,
+                        channels=1,
+                    )
+                error_raised.set()
+                raise RuntimeError("synthesis failed")
+
+        engine = FailingChunksEngine(make_model_info(id=MODEL_ID))
+        hub = make_hub(engine=engine, frame_duration=None)
+        stream = hub.synthesize_pcm_chunks("hello", VOICE_ID, TextFormat.TEXT)
+        frames = []
+
+        async def drain():
+            async for frame in stream:
+                frames.append(frame)
+
+        try:
+            first_frame_task = asyncio.create_task(stream.__anext__())
+            await asyncio.wait_for(error_raised.wait(), timeout=1)
+            frames.append(await asyncio.wait_for(first_frame_task, timeout=1))
+
+            with pytest.raises(RuntimeError, match="Sentence inference error") as exc_info:
+                await asyncio.wait_for(drain(), timeout=1)
+        finally:
+            await stream.aclose()
+
+        assert isinstance(exc_info.value.__cause__, RuntimeError)
+        assert "synthesis failed" in str(exc_info.value.__cause__)
+        assert [int(frame.audio[0]) for frame in frames] == list(range(chunk_count))
+
+
 class TestEarlyClose:
     async def test_closing_the_hub_stream_closes_the_engine_stream(self):
         """Stopping early closes the synthesis stream the Hub was reading upstream."""
@@ -801,7 +879,7 @@ class TestEarlyClose:
 
         audio = hub.synthesize_pcm_chunks("hello", VOICE_ID, TextFormat.TEXT)
         await audio.__anext__()
-        await audio.aclose()
+        await asyncio.wait_for(audio.aclose(), timeout=1)
 
         await asyncio.wait_for(engine.synthesis_closed.wait(), timeout=1)
 

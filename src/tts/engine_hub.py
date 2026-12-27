@@ -253,17 +253,19 @@ class TtsEngineHub:
         chunks_queue: asyncio.Queue,
     ):
         try:
-            async for chunk in engine.synthesize_pcm(
-                sentence, context.voice, context.text_format, context.language
-            ):
-                await chunks_queue.put(chunk)
-                logger.debug("Chunk inferenced. Size: {chunk_size}", chunk_size=chunk.audio.size)
-        except asyncio.CancelledError:
-            raise
-        except Exception as e:
-            await chunks_queue.put(e)
-        finally:
             try:
+                async for chunk in engine.synthesize_pcm(
+                    sentence, context.voice, context.text_format, context.language
+                ):
+                    await chunks_queue.put(chunk)
+                    logger.debug(
+                        "Chunk inferenced. Size: {chunk_size}", chunk_size=chunk.audio.size
+                    )
+            except Exception as e:
+                await chunks_queue.put(e)
+
+            await chunks_queue.put(None)
+        except asyncio.CancelledError:
+            with contextlib.suppress(asyncio.QueueFull):
                 chunks_queue.put_nowait(None)
-            except asyncio.QueueFull:
-                pass
+            raise
